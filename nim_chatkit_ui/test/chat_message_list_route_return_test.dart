@@ -150,6 +150,57 @@ void main() {
     },
   );
 
+  testWidgets(
+    'multi-select mode merges pending messages when scrolling back to latest',
+    (tester) async {
+      final scrollController = AutoScrollController();
+      final viewModel = ChatViewModel(
+        'conversation-a',
+        NIMConversationType.p2p,
+        initializeRuntime: false,
+      );
+      addTearDown(scrollController.dispose);
+      addTearDown(viewModel.dispose);
+      viewModel.messageList = List.generate(30, (index) {
+        return ChatMessage(_selfMessage('existing-message-$index', index + 1));
+      });
+      viewModel.isMultiSelected = true;
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<ChatViewModel>.value(
+          value: viewModel,
+          child: MaterialApp(
+            home: Scaffold(
+              body: ChatKitMessageList(
+                scrollController: scrollController,
+                messageBuilder: ChatKitMessageBuilder()
+                  ..textMessageBuilder = (message) => SizedBox(
+                        height: 100,
+                        child: Text(message.text!),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      scrollController.jumpTo(scrollController.position.maxScrollExtent);
+      await tester.pump();
+      viewModel.newMessages.add(ChatMessage(_selfMessage('new-message', 31)));
+      viewModel.notifyListeners();
+      await tester.pump();
+      scrollController.jumpTo(scrollController.position.minScrollExtent);
+      await tester.pump();
+
+      expect(viewModel.newMessages, isEmpty);
+      expect(
+        viewModel.messageList.map((message) => message.nimMessage.text),
+        contains('new-message'),
+      );
+    },
+  );
+
   test('latest anchor clears messages already covered by the destination', () {
     final viewModel = _TestChatViewModel();
     addTearDown(viewModel.dispose);

@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -137,6 +138,9 @@ class ChatViewModel extends ChangeNotifier {
   final int _autoFetchMessageSize = 15;
 
   set receiptTime(int value) {
+    if (value <= _receiptTime) {
+      return;
+    }
     _receiptTime = value;
     notifyListeners();
   }
@@ -350,12 +354,15 @@ class ChatViewModel extends ChangeNotifier {
   bool hasMoreForwardMessages = true;
   bool hasMoreNewerMessages = false;
   bool isLoading = false;
+  bool _scrollToLatestAfterLoading = false;
+  Future<void>? _messagePagination;
 
   bool initListener = false;
   static const int messageLimit = 100;
 
   //是否是多选状态
   bool _isMultiSelected = false;
+  bool _isDeletingSelectedMessages = false;
 
   bool get isMultiSelected => _isMultiSelected;
 
@@ -374,6 +381,8 @@ class ChatViewModel extends ChangeNotifier {
   List<NIMMessage> _selectedMessages = [];
 
   List<NIMMessage> get selectedMessages => _selectedMessages.toList();
+
+  bool get hasSelectedMessages => _selectedMessages.isNotEmpty;
 
   ChatUIConfig? chatUIConfig;
 
@@ -686,13 +695,16 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
-  void srollToNewMessage({bool scrollToEnd = true}) {
-    if (hasMoreNewerMessages) {
-      _messageList.clear();
-      showNewMessage = true;
-      newMessages.clear();
-      clearRoutePendingNewMessages();
-      _initFetch(scrollToBottom: true);
+  void srollToNewMessage({
+    bool scrollToEnd = true,
+    bool forceRefresh = false,
+  }) {
+    if (forceRefresh || hasMoreNewerMessages) {
+      if (isLoading) {
+        _scrollToLatestAfterLoading = true;
+        return;
+      }
+      _startLatestMessageFetch();
       return;
     }
     if (newMessages.isNotEmpty) {
@@ -719,6 +731,24 @@ class ChatViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _startLatestMessageFetch() {
+    _scrollToLatestAfterLoading = false;
+    findAnchorDate = null;
+    _messageList.clear();
+    showNewMessage = true;
+    newMessages.clear();
+    clearRoutePendingNewMessages();
+    _initFetch(scrollToBottom: true);
+  }
+
+  bool _startLatestMessageFetchIfRequested() {
+    if (_scrollToLatestAfterLoading && !_isDisposed) {
+      _startLatestMessageFetch();
+      return true;
+    }
+    return false;
+  }
+
   ///初始化用户在线状态
   void initUserState(String accountId) {
     if (!AIUserManager.instance.isAIUser(accountId)) {
@@ -736,9 +766,17 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
-  List<ChatMessage> _messageList = [];
+  final _VersionedChatMessageList _messageList = _VersionedChatMessageList();
 
   List<ChatMessage> get messageList => _messageList.toList();
+
+  /// 内部只读访问：避免列表构建时反复复制整表。
+  int get messageCount => _messageList.length;
+
+  ChatMessage messageAt(int index) => _messageList[index];
+
+  /// 仅结构/内容变化时递增，供列表层做细粒度订阅。
+  int get messageListRevision => _messageList.revision;
 
   String? get currentAccountId =>
       _currentAccountIdProvider?.call() ?? IMKitClient.account();
@@ -1260,18 +1298,24 @@ class ChatViewModel extends ChangeNotifier {
   //收到消息后滚动到最下边的回调
   void Function()? _scrollToEnd;
 
+  /// Captures viewport state before deletion and optionally returns a handler
+  /// for the messages removed by that batch.
+  void Function(List<NIMMessage>)? Function()?
+      captureSelectedMessagesDeleteViewport;
+
   set scrollToEnd(void Function() scrollToEnd) {
     _scrollToEnd = scrollToEnd;
   }
 
   NIMMessage? getAnchor(NIMQueryDirection direction) {
+    if (_messageList.isEmpty) return null;
     return direction == NIMQueryDirection.asc
         ? _messageList.first.nimMessage
         : _messageList.last.nimMessage;
   }
 
   set messageList(List<ChatMessage> value) {
-    _messageList = value;
+    _messageList.replaceAll(value);
     unawaited(ensureQuickCommentsLoaded(value));
     notifyListeners();
   }
@@ -1490,8 +1534,8 @@ class ChatViewModel extends ChangeNotifier {
             event.user.accountId == _sessionId) {
           updateContactInfo(event);
           chatTitle = event.getName();
+          notifyListeners();
         }
-        notifyListeners();
       }),
     );
 
@@ -1499,9 +1543,7 @@ class ChatViewModel extends ChangeNotifier {
       //team message receipt
       subscriptions.add(
         ChatServiceObserverRepo.observeTeamMessageReceipt().listen((event) {
-          for (var message in event) {
-            _updateTeamReceipt(message);
-          }
+          _updateTeamReceipts(event);
         }),
       );
 
@@ -1597,7 +1639,7 @@ class ChatViewModel extends ChangeNotifier {
           }
           return msg;
         }).toList();
-        _messageList = updatedList;
+        _messageList.replaceAll(updatedList);
         //新消息列表，如果有更新则更新
         List<ChatMessage> updatedNewList = newMessages.map((msg) {
           if (msgMap.containsKey(msg.nimMessage.messageClientId)) {
@@ -1631,8 +1673,15 @@ class ChatViewModel extends ChangeNotifier {
             event.notification?.pin != null) {
           _updateMessagePin(event.notification!.pin!, delete: true);
         } else if (event.type == PinEventType.init) {
+          var resetPin = false;
           for (var message in messageList) {
-            message.pinOption = null;
+            if (message.pinOption != null) {
+              message.pinOption = null;
+              resetPin = true;
+            }
+          }
+          if (resetPin) {
+            _messageList.touch();
           }
           for (var pin in event.pinMessages) {
             _updateMessagePin(pin);
@@ -1681,9 +1730,10 @@ class ChatViewModel extends ChangeNotifier {
   void _onMessageRevokedNotify(
     NIMMessageRevokeNotification notification,
   ) async {
-    //不处理自己revoke的消息
-    if (notification.revokeAccountId == IMKitClient.account() &&
-        revokeMessageId == notification.messageRefer?.messageClientId) {
+    final clientId = notification.messageRefer?.messageClientId;
+    if (clientId != null &&
+        clientId == revokeMessageId &&
+        notification.revokeAccountId == IMKitClient.account()) {
       return;
     }
     final revokedRefer = notification.messageRefer;
@@ -2132,15 +2182,20 @@ class ChatViewModel extends ChangeNotifier {
   }
 
   void _replaceMessageById(NIMMessage message) {
+    var changed = false;
     for (var chatMessage in _messageList) {
       if (_isSameNIMMessage(chatMessage.nimMessage, message)) {
         chatMessage.nimMessage = message;
+        changed = true;
       }
     }
     for (var chatMessage in newMessages) {
       if (_isSameNIMMessage(chatMessage.nimMessage, message)) {
         chatMessage.nimMessage = message;
       }
+    }
+    if (changed) {
+      _messageList.touch();
     }
   }
 
@@ -2359,6 +2414,7 @@ class ChatViewModel extends ChangeNotifier {
         _messageList.last.nimMessage.createTime! > anchorDate) {
       this.findAnchorDate = _messageList.last.nimMessage.createTime!;
     }
+    if (_startLatestMessageFetchIfRequested()) return;
     unawaited(ensureQuickCommentsLoaded(_messageList));
     notifyListeners();
     checkAutoTranslateMessages();
@@ -2454,18 +2510,23 @@ class ChatViewModel extends ChangeNotifier {
       (a, b) => (b.nimMessage.createTime ?? 0) - (a.nimMessage.createTime ?? 0),
     );
 
+    if (_startLatestMessageFetchIfRequested()) return false;
     unawaited(ensureQuickCommentsLoaded(_messageList));
     notifyListeners();
     checkAutoTranslateMessages();
     return newerMsgs.isSuccess || olderMsgs.isSuccess;
   }
 
-  fetchMoreMessage(NIMQueryDirection direction) {
-    _fetchMoreMessage(
+  void fetchMoreMessage(NIMQueryDirection direction) {
+    if (isLoading || _isDeletingSelectedMessages) return;
+    final pagination = _fetchMoreMessage(
       anchor: getAnchor(direction),
       direction: direction,
       limit: messageLimit,
     );
+    _messagePagination = pagination.whenComplete(() {
+      _messagePagination = null;
+    });
   }
 
   Future<void> _fetchMoreMessage({
@@ -2491,7 +2552,7 @@ class ChatViewModel extends ChangeNotifier {
       direction: direction,
       anchorMessage: anchor,
     );
-    ChatMessageRepo.getMessageList(
+    await ChatMessageRepo.getMessageList(
       option,
       enablePin: IMKitClient.enablePin,
       addUserInfo: true,
@@ -2531,6 +2592,7 @@ class ChatViewModel extends ChangeNotifier {
         _onListFetchFailed(value.code, value.errorDetails);
       }
     });
+    _startLatestMessageFetchIfRequested();
   }
 
   ///会话对象是否是数字人
@@ -2590,33 +2652,49 @@ class ChatViewModel extends ChangeNotifier {
     _logI('onListFetchFailed code:$code, msg:$errorMsg');
   }
 
-  void _updateTeamReceipt(NIMTeamMessageReadReceipt messageReceipt) {
-    for (var message in _messageList) {
-      if (message.nimMessage.messageClientId ==
-          messageReceipt.messageClientId) {
-        message.unAckCount = messageReceipt.unreadCount;
-        message.ackCount = messageReceipt.readCount;
-        _updateMessage(message);
+  void _updateTeamReceipts(List<NIMTeamMessageReadReceipt> receipts) {
+    if (receipts.isEmpty) {
+      return;
+    }
+    final receiptByClientId = <String, NIMTeamMessageReadReceipt>{};
+    for (final receipt in receipts) {
+      final clientId = receipt.messageClientId;
+      if (clientId != null) {
+        receiptByClientId[clientId] = receipt;
       }
+    }
+    if (receiptByClientId.isEmpty) {
+      return;
+    }
+    var changed = false;
+    for (final message in _messageList) {
+      final clientId = message.nimMessage.messageClientId;
+      if (clientId == null) {
+        continue;
+      }
+      final receipt = receiptByClientId[clientId];
+      if (receipt == null) {
+        continue;
+      }
+      message.unAckCount = receipt.unreadCount;
+      message.ackCount = receipt.readCount;
+      changed = true;
+    }
+    if (changed) {
+      _messageList.touch();
+      notifyListeners();
     }
   }
 
   void updateP2PReceipt(List<NIMP2PMessageReadReceipt> receipts) {
-    for (var element in receipts) {
-      if (receiptTime < element.timestamp!) {
-        receiptTime = element.timestamp!;
+    var latest = _receiptTime;
+    for (final element in receipts) {
+      final timestamp = element.timestamp;
+      if (timestamp != null && timestamp > latest) {
+        latest = timestamp;
       }
     }
-  }
-
-  void _updateMessage(ChatMessage message) {
-    int pos = _messageList.indexOf(message);
-    _logI('update message find $pos');
-    if (pos >= 0) {
-      _logI('update message at $pos');
-      _messageList[pos] = message;
-      notifyListeners();
-    }
+    receiptTime = latest;
   }
 
   ///是否是被选中的消息
@@ -2666,6 +2744,7 @@ class ChatViewModel extends ChangeNotifier {
     for (int i = 0; i < _messageList.length; i++) {
       if (_isSameMessage(_messageList[i].nimMessage, messagePin)) {
         _messageList[i].pinOption = delete ? null : messagePin;
+        _messageList.touch();
         notifyListeners();
         break;
       }
@@ -3027,6 +3106,9 @@ class ChatViewModel extends ChangeNotifier {
       case inappropriateValues:
         reason = S.of().chatMessageAntispamInappropriateValues;
         break;
+      default:
+        reason = S.of().chatMessageAntispamOther;
+        break;
     }
     MessageCreator.createTipsMessage(
       S.of().chatMessageAntispamTips(reason),
@@ -3141,6 +3223,7 @@ class ChatViewModel extends ChangeNotifier {
               NIMMessageAttachmentUploadState.uploading)) {
         _messageList[pos].nimMessage = nimMessage;
       }
+      _messageList.touch();
       if (resort) {
         _messageList.sort(
           (a, b) => b.nimMessage.createTime! - a.nimMessage.createTime!,
@@ -3240,70 +3323,75 @@ class ChatViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  ///逐条删除
+  /// Deletes the selected messages, preserving the history viewport if needed.
   void deleteMessageOneByOne() async {
-    if (!await haveConnectivity()) {
-      return;
-    }
+    if (_isDeletingSelectedMessages || _selectedMessages.isEmpty) return;
+    final selected = List<NIMMessage>.of(_selectedMessages);
+    _isDeletingSelectedMessages = true;
+    try {
+      final onDeleted = captureSelectedMessagesDeleteViewport?.call();
+      if (!await haveConnectivity() || _isDisposed) return;
 
-    if (_selectedMessages.length < 100) {
-      _deleteMsgList(_selectedMessages);
-    } else {
-      //远端删除消息，每次最多删除99条
-      int i = 0;
-      int j = 99;
-      final deleteMessage = List.of(_selectedMessages);
-      while (i < deleteMessage.length && j <= deleteMessage.length) {
-        //异步操作防止触发频控
-        await _deleteMsgList(
-          deleteMessage.sublist(i, min(j, deleteMessage.length)),
-        );
-        i = j;
-        j = min(j + 99, deleteMessage.length);
+      final deleted = <NIMMessage>[];
+      // 远端删除每批最多 99 条，串行调用避免频控。
+      for (var start = 0; start < selected.length; start += 99) {
+        final batch = selected.sublist(start, min(start + 99, selected.length));
+        deleted.addAll(await _deleteMsgList(batch));
+        if (_isDisposed) return;
       }
+
+      // 先等已有分页结束，再从列表移除消息，避免分页结果重新插入已删除项。
+      if (deleted.isNotEmpty) {
+        await _messagePagination;
+        if (_isDisposed) return;
+        _removeDeletedMessages(deleted);
+      }
+      isMultiSelected = false;
+      if (deleted.isNotEmpty) onDeleted?.call(deleted);
+    } finally {
+      _isDeletingSelectedMessages = false;
+    }
+    if (!_isDisposed &&
+        _messageList.length < _autoFetchMessageSize &&
+        hasMoreForwardMessages) {
+      fetchMoreMessage(NIMQueryDirection.desc);
     }
   }
 
-  //批量删除消息
-  //如果是本地消息，则直接删除本地消息
-  //如果是远程消息，则删除远程消息
-  Future<void> _deleteMsgList(List<NIMMessage> deleteMsgList) async {
-    var localMessage = deleteMsgList
-        .where(
-          (element) =>
-              element.sendingState == NIMMessageSendingState.failed ||
-              element.messageServerId == '0',
-        )
-        .toList();
-    if (localMessage.isNotEmpty) {
-      await ChatMessageRepo.deleteLocalMessageList(localMessage);
-      var uuidList = localMessage.map((e) => e.messageClientId).toList();
-      _messageList.removeWhere(
-        (e) => uuidList.contains(e.nimMessage.messageClientId),
-      );
+  Future<List<NIMMessage>> _deleteMsgList(List<NIMMessage> messages) async {
+    final localMessages = <NIMMessage>[];
+    final remoteMessages = <NIMMessage>[];
+    for (final message in messages) {
+      final isLocal = message.sendingState == NIMMessageSendingState.failed ||
+          message.messageServerId == '0';
+      (isLocal ? localMessages : remoteMessages).add(message);
     }
 
-    var remoteMessage = deleteMsgList
-        .where(
-          (element) =>
-              element.sendingState == NIMMessageSendingState.succeeded ||
-              element.messageServerId != '0',
-        )
-        .toList();
-    if (remoteMessage.isNotEmpty) {
-      var remoteResult = await ChatMessageRepo.deleteMessageList(remoteMessage);
-      if (remoteResult.isSuccess) {
-        var uuidList = remoteMessage.map((e) => e.messageClientId).toList();
-        _messageList.removeWhere(
-          (e) => uuidList.contains(e.nimMessage.messageClientId),
-        );
+    final deleted = <NIMMessage>[];
+    if (localMessages.isNotEmpty) {
+      await ChatMessageRepo.deleteLocalMessageList(localMessages);
+      deleted.addAll(localMessages);
+    }
+    if (!_isDisposed && remoteMessages.isNotEmpty) {
+      final result = await ChatMessageRepo.deleteMessageList(remoteMessages);
+      if (result.isSuccess) {
+        deleted.addAll(remoteMessages);
       }
     }
-    isMultiSelected = false;
-    notifyListeners();
-    if (_messageList.length < _autoFetchMessageSize && hasMoreForwardMessages) {
-      fetchMoreMessage(NIMQueryDirection.desc);
-    }
+    return deleted;
+  }
+
+  void _removeDeletedMessages(List<NIMMessage> messages) {
+    final clientIds = messages
+        .map((message) => message.messageClientId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    bool wasDeleted(ChatMessage message) =>
+        clientIds.contains(message.nimMessage.messageClientId);
+    _messageList.removeWhere(wasDeleted);
+    newMessages.removeWhere(wasDeleted);
+    _removeRoutePendingNewMessages(messages);
   }
 
   void forwardMessage(
@@ -3452,22 +3540,29 @@ class ChatViewModel extends ChangeNotifier {
       return;
     }
     String senderName = message.getNickName();
+    // 收藏列表头像占位只取发送者用户名或个人 id，不取好友备注和群昵称
+    String senderAvatarName = message.getNickName();
     String? avatar = message.fromUser?.avatar;
     if (ChatMessageHelper.isReceivedMessageFromAi(message.nimMessage)) {
       final aiUser = AIUserManager.instance.getAIUserById(
         message.nimMessage.aiConfig!.accountId!,
       );
       senderName = aiUser?.name ?? aiUser?.accountId ?? '';
+      senderAvatarName = senderName.isNotEmpty
+          ? senderName
+          : message.nimMessage.senderId ?? '';
       avatar = aiUser?.avatar;
     } else if (message.nimMessage.conversationType == NIMConversationType.p2p) {
       if (message.nimMessage.isSelf != true && contactInfo != null) {
         senderName = contactInfo!.getName();
+        senderAvatarName = contactInfo!.getName(needAlias: false);
         avatar = contactInfo?.user.avatar;
       } else {
         final selfInfo = IMKitClient.getUserInfo();
         if (message.nimMessage.isSelf == true &&
             selfInfo?.name?.isNotEmpty == true) {
           senderName = selfInfo!.name!;
+          senderAvatarName = senderName;
         }
         if (message.nimMessage.isSelf == true) {
           avatar = selfInfo?.avatar;
@@ -3479,11 +3574,17 @@ class ChatViewModel extends ChangeNotifier {
         message.nimMessage.senderId!,
       );
       senderName = teamMemberInfo.name;
+      final memberAvatarName = teamMemberInfo.avatarName;
+      senderAvatarName =
+          (memberAvatarName != null && memberAvatarName.isNotEmpty)
+              ? memberAvatarName
+              : message.nimMessage.senderId ?? senderAvatarName;
       avatar = teamMemberInfo.avatar;
     }
     ChatMessageRepo.addCollectMessage(
       message.nimMessage,
       senderName: senderName,
+      senderAvatarName: senderAvatarName,
       avatar: avatar,
       conversationName: chatTitle,
     ).then((v) {
@@ -3522,26 +3623,18 @@ class ChatViewModel extends ChangeNotifier {
   ///撤回消息
   Future<NIMResult<void>> revokeMessage(ChatMessage message) {
     revokeMessageId = message.nimMessage.messageClientId;
-    return ChatMessageRepo.revokeMessage(
-      message.nimMessage,
-      revokeParams: NIMMessageRevokeParams(
-        serverExtension: message.nimMessage.serverExtension,
-      ),
-    ).then((value) {
-      if (value.isSuccess) {
-        _logI('revokeMessage success and save a local message');
-        _onMessageRevoked(message);
-      }
-      return value;
-    });
+    return ChatKitClientRepo.instance.revokeMessage(
+      message,
+      S.of().chatMessageHaveBeenRevoked,
+      onPlaceholder: (result) => _onMessageRevoked(message, result),
+    );
   }
 
-  void _onMessageRevoked(ChatMessage revokedMsg) async {
+  void _onMessageRevoked(
+    ChatMessage revokedMsg,
+    NIMResult<NIMMessage> localMessage,
+  ) async {
     _removeReactionState(revokedMsg.nimMessage);
-    final localMessage = await ChatKitClientRepo.instance.onMessageRevoked(
-      revokedMsg,
-      S.of().chatMessageHaveBeenRevoked,
-    );
     if (localMessage.isSuccess && localMessage.data != null) {
       _replaceRevokedMessageInList(revokedMsg, localMessage.data!);
     } else if (kIsWeb) {
@@ -3643,5 +3736,102 @@ class ChatViewModel extends ChangeNotifier {
       ChatAudioPlayer.instance.release();
     }
     super.dispose();
+  }
+}
+
+/// 带 revision 的消息列表：任何原地变更都会推进 revision，
+/// 便于列表层只订阅“结构/内容变化”，而不是整个 ViewModel 的每次通知。
+class _VersionedChatMessageList extends ListBase<ChatMessage> {
+  final List<ChatMessage> _items = <ChatMessage>[];
+
+  int revision = 0;
+
+  void replaceAll(Iterable<ChatMessage> items) {
+    _items
+      ..clear()
+      ..addAll(items);
+    revision++;
+  }
+
+  /// 元素内容被原地更新时调用，通知列表层重新取快照。
+  void touch() {
+    revision++;
+  }
+
+  @override
+  int get length => _items.length;
+
+  @override
+  set length(int newLength) {
+    if (newLength == _items.length) return;
+    _items.length = newLength;
+    revision++;
+  }
+
+  @override
+  ChatMessage operator [](int index) => _items[index];
+
+  @override
+  void operator []=(int index, ChatMessage value) {
+    _items[index] = value;
+    revision++;
+  }
+
+  @override
+  void add(ChatMessage element) {
+    _items.add(element);
+    revision++;
+  }
+
+  @override
+  void addAll(Iterable<ChatMessage> iterable) {
+    _items.addAll(iterable);
+    revision++;
+  }
+
+  @override
+  void insert(int index, ChatMessage element) {
+    _items.insert(index, element);
+    revision++;
+  }
+
+  @override
+  void insertAll(int index, Iterable<ChatMessage> iterable) {
+    _items.insertAll(index, iterable);
+    revision++;
+  }
+
+  @override
+  bool remove(Object? element) {
+    final removed = _items.remove(element);
+    if (removed) revision++;
+    return removed;
+  }
+
+  @override
+  ChatMessage removeAt(int index) {
+    final element = _items.removeAt(index);
+    revision++;
+    return element;
+  }
+
+  @override
+  void removeWhere(bool Function(ChatMessage element) test) {
+    final before = _items.length;
+    _items.removeWhere(test);
+    if (_items.length != before) revision++;
+  }
+
+  @override
+  void sort([int Function(ChatMessage a, ChatMessage b)? compare]) {
+    _items.sort(compare);
+    revision++;
+  }
+
+  @override
+  void clear() {
+    if (_items.isEmpty) return;
+    _items.clear();
+    revision++;
   }
 }

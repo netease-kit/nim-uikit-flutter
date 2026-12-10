@@ -2,11 +2,8 @@
 // Use of this source code is governed by a MIT license that can be
 // found in the LICENSE file.
 
-import 'dart:collection';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
-import 'package:intl/intl.dart';
 import 'package:netease_common_ui/base/base_state.dart';
 import 'package:netease_common_ui/ui/avatar.dart';
 import 'package:netease_common_ui/utils/color_utils.dart';
@@ -29,6 +26,7 @@ import '../../helper/chat_message_helper.dart';
 import '../../helper/chat_message_user_helper.dart';
 import '../../l10n/S.dart';
 import '../chat_kit_message_list/item/chat_kit_message_file_item.dart';
+import 'chat_history_group_cache.dart';
 
 class ChatHistoryFileMessagePage extends StatefulWidget {
   final String conversationId;
@@ -62,6 +60,7 @@ class ChatHistoryFileMessagePageState
     extends BaseState<ChatHistoryFileMessagePage> {
   final ScrollController _scrollController = ScrollController();
   final List<NIMMessage> _historyMessages = [];
+  final ChatHistoryGroupCache _groupCache = ChatHistoryGroupCache();
 
   ContactInfo? contactInfo;
 
@@ -69,6 +68,9 @@ class ChatHistoryFileMessagePageState
   String _pageToken = '';
   bool _isLoading = false;
   bool _hasMore = true;
+
+  final Map<String, Future<UserAvatarInfo>> _avatarFutureCache = {};
+  final Map<String, String> _timeTextCache = {};
 
   @override
   void initState() {
@@ -250,36 +252,18 @@ class ChatHistoryFileMessagePageState
   }
 
   Map<String, List<NIMMessage>> _groupByDate(List<NIMMessage> list) {
-    final map = LinkedHashMap<String, List<NIMMessage>>();
-    final now = DateTime.now();
-    final currentYearFormatter = DateFormat(
-      S.of(context).chatHistoryDateFormatMonthDay,
-      'zh',
+    return _groupCache.group(
+      list,
+      currentYearPattern: S.of(context).chatHistoryDateFormatMonthDay,
+      otherYearPattern: S.of(context).chatHistoryDateFormaYearMonthDay,
     );
-    final otherYearFormatter = DateFormat(
-      S.of(context).chatHistoryDateFormaYearMonthDay,
-      'zh',
-    );
-
-    for (final msg in list) {
-      final date = DateTime.fromMillisecondsSinceEpoch(msg.createTime!.toInt());
-      String key;
-      if (date.year == now.year) {
-        key = currentYearFormatter.format(date);
-      } else {
-        key = otherYearFormatter.format(date);
-      }
-      map.putIfAbsent(key, () => []);
-      map[key]!.add(msg);
-    }
-    return map;
   }
 
   Widget _buildFileItem(NIMMessage message) {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       child: FutureBuilder<UserAvatarInfo>(
-        future: _getUserAvatarInfo(message),
+        future: _getUserAvatarInfoCached(message),
         builder: (context, snapshot) {
           final userInfo = snapshot.data;
           return Column(
@@ -310,13 +294,9 @@ class ChatHistoryFileMessagePageState
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    DateFormat(
+                    _formatMessageTime(
+                      message.createTime!.toInt(),
                       S.of(context).chatHistoryDateFormatMonthDay,
-                      'zh',
-                    ).format(
-                      DateTime.fromMillisecondsSinceEpoch(
-                        message.createTime!.toInt(),
-                      ),
                     ),
                     style: const TextStyle(
                       fontSize: 12,
@@ -353,6 +333,26 @@ class ChatHistoryFileMessagePageState
             ],
           );
         },
+      ),
+    );
+  }
+
+  Future<UserAvatarInfo> _getUserAvatarInfoCached(NIMMessage message) {
+    final key = '${message.senderId}|${message.isSelf}|'
+        '${message.aiConfig?.accountId}|${contactInfo?.user.accountId}|'
+        '${contactInfo?.friend?.alias}';
+    return _avatarFutureCache.putIfAbsent(
+      key,
+      () => _getUserAvatarInfo(message),
+    );
+  }
+
+  String _formatMessageTime(int createTime, String pattern) {
+    final key = '$createTime|$pattern';
+    return _timeTextCache.putIfAbsent(
+      key,
+      () => ChatHistoryGroupCache.formatFor(pattern).format(
+        DateTime.fromMillisecondsSinceEpoch(createTime),
       ),
     );
   }
@@ -471,9 +471,14 @@ class ChatHistoryFileMessagePageState
       var teamInfo = await TeamRepo.getTeamInfo(teamId, NIMTeamType.typeNormal);
       chatTitle = teamInfo?.name ?? teamId;
     }
+    final avatarName = userInfo?.avatarName;
     ChatMessageRepo.addCollectMessage(
       message,
       senderName: userInfo?.name ?? '',
+      // 头像占位只取发送者用户名或个人 id，不取好友备注和群昵称
+      senderAvatarName: (avatarName != null && avatarName.isNotEmpty)
+          ? avatarName
+          : message.senderId ?? '',
       avatar: userInfo?.avatar,
       conversationName: chatTitle,
     ).then((v) {

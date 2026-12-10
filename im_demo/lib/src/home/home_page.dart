@@ -54,9 +54,19 @@ class _HomePageState extends State<HomePage> {
   int contactUnreadCount = 0;
   int teamActionsUnreadCount = 0;
 
+  final ValueNotifier<int> _unreadRevision = ValueNotifier<int>(0);
+  late final List<NavigationBarData> _tabs = bottomNavigatorList();
+
+  static final ThemeData _bottomNavTheme = ThemeData(
+    brightness: Brightness.light,
+    splashColor: Colors.transparent,
+    highlightColor: Colors.transparent,
+  );
+
   StreamSubscription? _contactUnreadSub;
   StreamSubscription? _teamActionsUnreadSub;
   StreamSubscription? _pushClickSub;
+  StreamSubscription? _kickedOfflineSub;
 
   /// 是否处于 iPhone Duo 展开（双屏）状态。
   /// 仅在该状态下启用双栏布局与桌面化交互，折叠或普通设备保持 false。
@@ -75,25 +85,31 @@ class _HomePageState extends State<HomePage> {
     ConversationRepo.getMsgUnreadCount().then((value) {
       if (!mounted) return;
       if (value.isSuccess && value.data != null) {
-        setState(() {
-          chatUnreadCount = value.data!;
-        });
+        chatUnreadCount = value.data!;
+        _notifyUnreadChanged();
       }
     });
     _contactUnreadSub =
         ContactRepo.addApplicationUnreadCountNotifier.listen((count) {
       if (!mounted) return;
-      setState(() {
-        contactUnreadCount = count;
-      });
+      contactUnreadCount = count;
+      _notifyUnreadChanged();
     });
     _teamActionsUnreadSub =
         TeamRepo.teamActionsUnreadCountNotifier.listen((count) {
       if (!mounted) return;
-      setState(() {
-        teamActionsUnreadCount = count;
-      });
+      teamActionsUnreadCount = count;
+      _notifyUnreadChanged();
     });
+  }
+
+  void _notifyUnreadChanged() {
+    if (!mounted) return;
+    if (DuoLayout.isFoldableDevice(context)) {
+      setState(() {});
+    } else {
+      _unreadRevision.value++;
+    }
   }
 
   void _requestHomeTab(int index) {
@@ -202,7 +218,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _addLoginListener() {
-    NimCore.instance.loginService.onKickedOffline.listen((event) {
+    _kickedOfflineSub =
+        NimCore.instance.loginService.onKickedOffline.listen((event) {
       //返回根目录
       Navigator.popUntil(context, ModalRoute.withName('/'));
       ChatUIToast.show(S.of(context).kickedOff);
@@ -406,6 +423,8 @@ class _HomePageState extends State<HomePage> {
     _contactUnreadSub?.cancel();
     _teamActionsUnreadSub?.cancel();
     _pushClickSub?.cancel();
+    _kickedOfflineSub?.cancel();
+    _unreadRevision.dispose();
     if (isActiveHome) {
       ChatKitClient.instance.unregisterRevokedMessage();
     }
@@ -457,7 +476,7 @@ class _HomePageState extends State<HomePage> {
       return const DesktopShell();
     }
 
-    final tabs = bottomNavigatorList();
+    final tabs = _tabs;
 
     final bool duoDevice = DuoLayout.isFoldableDevice(context);
 
@@ -486,34 +505,36 @@ class _HomePageState extends State<HomePage> {
         children: tabs.map((res) => res.widget).toList(),
       ),
       bottomNavigationBar: Theme(
-        data: ThemeData(
-          brightness: Brightness.light,
-          splashColor: Colors.transparent,
-          highlightColor: Colors.transparent,
-        ),
-        child: BottomNavigationBar(
-          backgroundColor: "#F6F8FA".toColor(),
-          selectedFontSize: 10,
-          unselectedFontSize: 10,
-          elevation: 0,
-          items: List.generate(
-            tabs.length,
-            (index) => BottomNavigationBarItem(
-              icon: _getIcon(
-                index == currentIndex
-                    ? tabs[index].selectedIcon
-                    : tabs[index].unselectedIcon,
-                showRedPoint: (index == 1 &&
-                        (contactUnreadCount + teamActionsUnreadCount) > 0) ||
-                    (index == 0 && chatUnreadCount > 0),
+        data: _bottomNavTheme,
+        child: ValueListenableBuilder<int>(
+          valueListenable: _unreadRevision,
+          builder: (context, _, __) {
+            return BottomNavigationBar(
+              backgroundColor: "#F6F8FA".toColor(),
+              selectedFontSize: 10,
+              unselectedFontSize: 10,
+              elevation: 0,
+              items: List.generate(
+                tabs.length,
+                (index) => BottomNavigationBarItem(
+                  icon: _getIcon(
+                    index == currentIndex
+                        ? tabs[index].selectedIcon
+                        : tabs[index].unselectedIcon,
+                    showRedPoint: (index == 1 &&
+                            (contactUnreadCount + teamActionsUnreadCount) >
+                                0) ||
+                        (index == 0 && chatUnreadCount > 0),
+                  ),
+                  label: tabs[index].title,
+                ),
               ),
-              label: tabs[index].title,
-            ),
-          ),
-          currentIndex: currentIndex,
-          type: BottomNavigationBarType.fixed,
-          onTap: (index) {
-            _changePage(index);
+              currentIndex: currentIndex,
+              type: BottomNavigationBarType.fixed,
+              onTap: (index) {
+                _changePage(index);
+              },
+            );
           },
         ),
       ),
@@ -721,9 +742,8 @@ class _HomePageState extends State<HomePage> {
       NavigationBarData(
         widget: ConversationPage(
           onUnreadCountChanged: (unreadCount) {
-            setState(() {
-              chatUnreadCount = unreadCount;
-            });
+            chatUnreadCount = unreadCount;
+            _notifyUnreadChanged();
           },
           topWidget: getSwindleWidget(),
         ),

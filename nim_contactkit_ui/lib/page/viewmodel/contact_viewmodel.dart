@@ -206,12 +206,19 @@ class ContactViewModel extends ChangeNotifier {
         for (final user in userList) {
           userMap[user.accountId] = user; // 直接以 id 为键，user 对象为值
         }
+        var changed = false;
         contacts.forEach((e) {
           if (userMap.containsKey(e.user.accountId)) {
-            e.isOnline = userMap[e.user.accountId]?.statusType == 1;
+            final online = userMap[e.user.accountId]?.statusType == 1;
+            if (e.isOnline != online) {
+              e.isOnline = online;
+              changed = true;
+            }
           }
         });
-        notifyListeners();
+        if (changed) {
+          notifyListeners();
+        }
       }),
     );
   }

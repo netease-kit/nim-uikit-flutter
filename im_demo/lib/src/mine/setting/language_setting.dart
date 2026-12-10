@@ -12,7 +12,7 @@ import 'package:netease_common_ui/base/default_language.dart';
 import 'package:nim_chatkit/repo/config_repo.dart';
 
 import '../../../l10n/S.dart';
-import '../../home/home_page.dart';
+import '../../home/splash_page.dart';
 
 class LanguageSettingPage extends StatefulWidget {
   const LanguageSettingPage({Key? key}) : super(key: key);
@@ -60,10 +60,13 @@ class _LanguageSettingPageState extends State<LanguageSettingPage> {
     //   DuoShell 重置为关闭，最终右侧一级导航消失、页面无法操作，严重时
     //   整屏持续闪烁。
     //
-    // 首页根路由必须是不参与 Duo 抽屉布局的整屏路由，与 MaterialApp.home 的
-    // 初始首页保持一致。
+    // 首页根路由必须是不参与 Duo 抽屉布局的整屏路由，并与 MaterialApp.home
+    // 保持一致。这里必须回到 SplashPage 而不是直接放 HomePage：
+    // SplashPage 内的 Consumer<LoginModel> 是登录/登出状态路由的唯一枢纽，
+    // 若以 HomePage 为根，切换语言后再退出登录将没有人响应 LoginModel 的
+    // 状态变化，页面会停留在“我的”页。
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (context) => HomePage()),
+      MaterialPageRoute(builder: (context) => const SplashPage()),
       (route) => false,
     );
   }

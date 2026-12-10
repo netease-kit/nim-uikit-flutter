@@ -1,6 +1,6 @@
 name: nim_chatkit_pushkit
 description: Push notification click bridge and default NIM payload helpers for ChatKit.
-version: 10.9.70
+version: 10.9.80
 homepage: https://github.com/netease-kit/nim-uikit-flutter
 
 environment:

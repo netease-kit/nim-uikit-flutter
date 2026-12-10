@@ -2,11 +2,8 @@
 // Use of this source code is governed by a MIT license that can be
 // found in the LICENSE file.
 
-import 'dart:collection';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
-import 'package:intl/intl.dart';
 import 'package:netease_common_ui/base/base_state.dart';
 import 'package:netease_common_ui/utils/color_utils.dart';
 import 'package:netease_common_ui/widgets/transparent_scaffold.dart';
@@ -19,6 +16,7 @@ import 'package:nim_core_v2/nim_core.dart';
 import '../../chat_kit_client.dart';
 import '../../helper/chat_message_helper.dart';
 import '../../l10n/S.dart';
+import 'chat_history_group_cache.dart';
 import 'chat_history_locate_menu.dart';
 import 'item/chat_history_video_message_item.dart';
 
@@ -54,6 +52,7 @@ class ChatHistoryVideoMessagePageState
     extends BaseState<ChatHistoryVideoMessagePage> {
   final ScrollController _scrollController = ScrollController();
   final List<NIMMessage> _historyMessages = [];
+  final ChatHistoryGroupCache _groupCache = ChatHistoryGroupCache();
 
   // 分页参数
   String _pageToken = '';
@@ -63,13 +62,26 @@ class ChatHistoryVideoMessagePageState
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_scrollListener);
     _loadMoreOld(initial: true);
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_scrollListener);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// 倒序列表滑动到顶部（最旧消息端）时继续加载下一页。
+  void _scrollListener() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 50) {
+      _loadMoreOld();
+    }
   }
 
   Future<void> _loadMoreOld({bool initial = false}) async {
@@ -161,7 +173,11 @@ class ChatHistoryVideoMessagePageState
           return _buildFooter();
         }
         final date = dates[index];
-        final messages = grouped[date]!;
+        // 同一日期内按时间正序展示，避免图片/视频搜索结果出现 2、1 的倒序。
+        final messages = List<NIMMessage>.from(grouped[date]!)
+          ..sort(
+            (a, b) => (a.createTime ?? 0).compareTo(b.createTime ?? 0),
+          );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -183,7 +199,7 @@ class ChatHistoryVideoMessagePageState
             ),
             GridView.builder(
               shrinkWrap: true,
-              reverse: true,
+              reverse: false,
               physics: const NeverScrollableScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 2),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -229,29 +245,11 @@ class ChatHistoryVideoMessagePageState
   }
 
   Map<String, List<NIMMessage>> _groupByDate(List<NIMMessage> list) {
-    final map = LinkedHashMap<String, List<NIMMessage>>();
-    final now = DateTime.now();
-    final currentYearFormatter = DateFormat(
-      S.of(context).chatHistoryDateFormatMonthDay,
-      'zh',
+    return _groupCache.group(
+      list,
+      currentYearPattern: S.of(context).chatHistoryDateFormatMonthDay,
+      otherYearPattern: S.of(context).chatHistoryDateFormaYearMonthDay,
     );
-    final otherYearFormatter = DateFormat(
-      S.of(context).chatHistoryDateFormaYearMonthDay,
-      'zh',
-    );
-
-    for (final msg in list) {
-      final date = DateTime.fromMillisecondsSinceEpoch(msg.createTime!.toInt());
-      String key;
-      if (date.year == now.year) {
-        key = currentYearFormatter.format(date);
-      } else {
-        key = otherYearFormatter.format(date);
-      }
-      map.putIfAbsent(key, () => []);
-      map[key]!.add(msg);
-    }
-    return map;
   }
 
   void _showLocateMenu(

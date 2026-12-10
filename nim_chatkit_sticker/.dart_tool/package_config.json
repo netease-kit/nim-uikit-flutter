@@ -663,7 +663,7 @@
     },
     {
       "name": "netease_common_ui",
-      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/netease_common_ui-10.9.70",
+      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/netease_common_ui-10.9.80",
       "packageUri": "lib/",
       "languageVersion": "2.17"
     },
@@ -681,43 +681,43 @@
     },
     {
       "name": "nim_chatkit",
-      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_chatkit-10.9.70",
+      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_chatkit-10.9.80",
       "packageUri": "lib/",
       "languageVersion": "2.16"
     },
     {
       "name": "nim_chatkit_ui",
-      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_chatkit_ui-10.9.70",
+      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_chatkit_ui-10.9.80",
       "packageUri": "lib/",
       "languageVersion": "3.5"
     },
     {
       "name": "nim_core_v2",
-      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2-10.9.93",
+      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2-10.10.0",
       "packageUri": "lib/",
       "languageVersion": "2.17"
     },
     {
       "name": "nim_core_v2_macos",
-      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2_macos-10.9.91",
+      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2_macos-10.10.0",
       "packageUri": "lib/",
       "languageVersion": "2.17"
     },
     {
       "name": "nim_core_v2_platform_interface",
-      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2_platform_interface-10.9.92",
+      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2_platform_interface-10.10.0",
       "packageUri": "lib/",
       "languageVersion": "2.17"
     },
     {
       "name": "nim_core_v2_web",
-      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2_web-10.9.91",
+      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2_web-10.10.0",
       "packageUri": "lib/",
       "languageVersion": "3.4"
     },
     {
       "name": "nim_core_v2_windows",
-      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2_windows-10.9.91",
+      "rootUri": "file:///Users/admin/.pub-cache/hosted/pub.dev/nim_core_v2_windows-10.10.0",
       "packageUri": "lib/",
       "languageVersion": "2.17"
     },

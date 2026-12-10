@@ -790,6 +790,13 @@ void main() {
       for (var index = 1; index < firstRowCount; index++) {
         expect(actionRects[index].top, actionRects.first.top);
       }
+      if (type == NIMMessageType.call) {
+        expect(actionRects.length, 2);
+        expect(
+          actionRects[1].left - actionRects.first.left,
+          closeTo(44, 0.01),
+        );
+      }
       if (actionRects.length > 5) {
         expect(actionRects[5].top, greaterThan(actionRects.first.top));
         expect(actionRects[5].left, actionRects.first.left);

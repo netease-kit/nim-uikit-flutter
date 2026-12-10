@@ -35,7 +35,7 @@ class TeamKitAvatarEditorState extends State<TeamKitAvatarEditorPage> {
   String? photoAvatar;
 
   Future<void> _setDefaultIcon(int index) async {
-    if (!(await haveConnectivity())) {
+    if (!await haveConnectivity() || !mounted) {
       return;
     }
 
@@ -44,32 +44,14 @@ class TeamKitAvatarEditorState extends State<TeamKitAvatarEditorPage> {
     });
   }
 
-  _selectPic() {
-    pickAvatarImageForPlatform(context).then((selection) async {
-      if (!(await haveConnectivity())) {
-        return;
-      }
-
-      if (selection != null) {
-        final uploadPath = await normalizeImageForUpload(
-          selection.path,
-          isCamera: selection.isCamera,
-        );
-        NIMUploadFileParams params = NIMUploadFileParams(filePath: uploadPath);
-        final uploadTask =
-            await NimCore.instance.storageService.createUploadFileTask(params);
-        if (uploadTask.data != null) {
-          NimCore.instance.storageService.uploadFile(uploadTask.data!).then((
-            result,
-          ) {
-            setState(() {
-              if (result.data != null && result.data!.isNotEmpty) {
-                photoAvatar = result.data;
-              }
-            });
-          });
-        }
-      }
+  Future<void> _selectPic() async {
+    final avatar = await pickAndUploadAvatarImage(
+      context,
+      canUpload: haveConnectivity,
+    );
+    if (!mounted || avatar == null) return;
+    setState(() {
+      photoAvatar = avatar;
     });
   }
 
@@ -92,31 +74,27 @@ class TeamKitAvatarEditorState extends State<TeamKitAvatarEditorPage> {
       actions: [
         TextButton(
           onPressed: () async {
-            if (!(await haveConnectivity())) {
+            if (!await haveConnectivity() || !context.mounted) return;
+            final avatar = photoAvatar;
+            if (avatar == null) return;
+
+            final success = await TeamRepo.updateTeamIcon(
+              widget.team.teamId,
+              widget.team.teamType,
+              avatar,
+            );
+            if (!context.mounted ||
+                ModalRoute.of(context)?.isCurrent == false) {
               return;
             }
-            if (photoAvatar != null) {
-              TeamRepo.updateTeamIcon(
-                widget.team.teamId,
-                widget.team.teamType,
-                photoAvatar!,
-              ).then((value) {
-                if (!value) {
-                  if (!NIMChatCache.instance.hasPrivilegeToModify()) {
-                    ChatUIToast.show(
-                      S.of(context).teamPermissionDeny,
-                    );
-                  } else {
-                    ChatUIToast.show(
-                      S.of(context).teamSettingFailed,
-                    );
-                  }
-                  Navigator.pop(context);
-                } else {
-                  Navigator.pop(context, photoAvatar!);
-                }
-              });
+            if (!success) {
+              ChatUIToast.show(
+                NIMChatCache.instance.hasPrivilegeToModify()
+                    ? S.of(context).teamSettingFailed
+                    : S.of(context).teamPermissionDeny,
+              );
             }
+            Navigator.pop(context, success ? avatar : null);
           },
           child: Text(
             S.of(context).teamSave,

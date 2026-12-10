@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
-import 'package:netease_common_ui/widgets/permission_request.dart';
+import 'package:netease_common_ui/l10n/S.dart' as common_l10n;
 import 'package:netease_common_ui/widgets/platform_utils.dart';
 import 'package:nim_chatkit/extension.dart';
 import 'package:nim_chatkit/utils/toast_utils.dart';
@@ -63,7 +63,9 @@ class MediaBottomActionOverlay extends StatelessWidget {
       moduleName: 'media save',
       content: 'save media result:$result',
     );
-    _saveToast(context, result != null && result['isSuccess']);
+    if (context.mounted) {
+      _saveToast(context, result != null && result['isSuccess']);
+    }
   }
 
   /// 清理文件名：去除花括号，移除多余的点，确保带正确的扩展名。
@@ -449,27 +451,23 @@ class MediaBottomActionOverlay extends StatelessWidget {
                     return;
                   }
                   // 移动端（Android/iOS）：原有权限 + ImageGallerySaver 流程
-                  final permissionList;
-                  if (Platform.isAndroid &&
-                      await PlatformUtils.isAboveAndroidT()) {
-                    permissionList = [Permission.photos];
-                  } else {
-                    permissionList = [Permission.storage];
+                  final permission = Platform.isAndroid &&
+                          await PlatformUtils.isAboveAndroidT()
+                      ? Permission.photos
+                      : Permission.storage;
+                  if (!context.mounted) return;
+                  final status = await permission.request();
+                  if (!context.mounted) return;
+                  if (status.isDenied || status.isPermanentlyDenied) {
+                    ChatUIToast.show(
+                      status.isPermanentlyDenied
+                          ? common_l10n.S.of().permissionRequestTip
+                          : S.of(context).chatPermissionSystemCheck,
+                      context: context,
+                    );
+                    return;
                   }
-                  PermissionsHelper.requestPermission(permissionList).then((
-                    value,
-                  ) {
-                    if (value) {
-                      if (value) {
-                        _saveFile(context);
-                      } else {
-                        ChatUIToast.show(
-                          S.of(context).chatPermissionSystemCheck,
-                          context: context,
-                        );
-                      }
-                    }
-                  });
+                  _saveFile(context);
                 },
                 iconSize: 28,
                 icon: SvgPicture.asset(

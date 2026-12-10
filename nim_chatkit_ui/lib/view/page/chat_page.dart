@@ -140,6 +140,7 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
   static const int forwardMessageLimit = 10;
 
   Timer? _typingTimer;
+  bool _typingActive = false;
 
   int _remainTime = 5;
 
@@ -183,12 +184,21 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
     }
   }
 
-  void _setTyping(BuildContext context) {
+  void _syncTyping(bool isTyping, BuildContext context) {
+    if (_typingActive == isTyping) {
+      return;
+    }
+    _typingActive = isTyping;
     _typingTimer?.cancel();
+    _typingTimer = null;
     _remainTime = 5;
-    _typingTimer = Timer.periodic(Duration(milliseconds: 1000), (timer) {
+    if (!isTyping) {
+      return;
+    }
+    _typingTimer = Timer.periodic(const Duration(milliseconds: 1000), (timer) {
       if (_remainTime <= 0) {
         _remainTime = 5;
+        _typingActive = false;
         _typingTimer?.cancel();
         context.read<ChatViewModel>().resetTyping();
       } else {
@@ -651,10 +661,18 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
         builder: (context, wg) {
           String title;
           String? subTitle;
-          String inputHint = context.watch<ChatViewModel>().chatTitle;
-          bool? isOnline = context.watch<ChatViewModel>().contactInfo?.isOnline;
-          if (context.watch<ChatViewModel>().isTyping) {
-            _setTyping(context);
+          String inputHint =
+              context.select<ChatViewModel, String>((vm) => vm.chatTitle);
+          bool? isOnline = context.select<ChatViewModel, bool?>(
+            (vm) => vm.contactInfo?.isOnline,
+          );
+          final isTyping =
+              context.select<ChatViewModel, bool>((vm) => vm.isTyping);
+          final isMultiSelected =
+              context.select<ChatViewModel, bool>((vm) => vm.isMultiSelected);
+          _syncTyping(isTyping, context);
+          // 多选态只展示会话标题，不能用“对方正在输入中...”覆盖标题。
+          if (isTyping && !isMultiSelected) {
             title = S.of(context).chatIsTyping;
           } else if (IMKitConfigCenter.enableOnlineStatus &&
               widget.conversationType == NIMConversationType.p2p &&
@@ -669,11 +687,11 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
           } else {
             title = inputHint;
           }
-          bool haveSelectedMessage =
-              context.watch<ChatViewModel>().selectedMessages.isNotEmpty;
+          bool haveSelectedMessage = context
+              .select<ChatViewModel, bool>((vm) => vm.hasSelectedMessages);
 
           Widget? subTitleWidget =
-              context.watch<ChatViewModel>().voiceFromSpeaker
+              context.select<ChatViewModel, bool>((vm) => vm.voiceFromSpeaker)
                   ? null
                   : SvgPicture.asset(
                       "images/ic_ear.svg",
@@ -682,11 +700,12 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
                       height: 18,
                     );
 
-          final chatViewModel = context.watch<ChatViewModel>();
+          final NIMTeam? teamInfo =
+              context.select<ChatViewModel, NIMTeam?>((vm) => vm.teamInfo);
           // 检查群组有效性
           if (widget.conversationType == NIMConversationType.team &&
-              chatViewModel.teamInfo != null &&
-              chatViewModel.teamInfo!.isValidTeam == false &&
+              teamInfo != null &&
+              teamInfo.isValidTeam == false &&
               !hasShowTeamDismissDialog) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               _showTeamDismissDialog();
@@ -793,7 +812,9 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
                       haveSelectedMessage,
                     ),
                   ),
-            canPop: context.watch<ChatViewModel>().isMultiSelected != true,
+            canPop: context
+                    .select<ChatViewModel, bool>((vm) => vm.isMultiSelected) !=
+                true,
             onPopInvokedWithResult: (bool didPop, result) async {
               if (context.read<ChatViewModel>().isMultiSelected) {
                 context.read<ChatViewModel>().isMultiSelected = false;
@@ -907,8 +928,8 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
     bool showMultiSelectCancel = true,
     bool centerTitle = false,
   }) {
-    final bool showCancel =
-        showMultiSelectCancel && context.watch<ChatViewModel>().isMultiSelected;
+    final bool showCancel = showMultiSelectCancel &&
+        context.select<ChatViewModel, bool>((vm) => vm.isMultiSelected);
     return ChatPageHeader(
       title: title,
       subTitle: subTitle,
@@ -935,7 +956,8 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
 
   /// 桌面端右侧操作侧边栏（52px，三按钮）
   Widget _buildDesktopSidebar(BuildContext context) {
-    final bool isMultiSelected = context.watch<ChatViewModel>().isMultiSelected;
+    final bool isMultiSelected =
+        context.select<ChatViewModel, bool>((vm) => vm.isMultiSelected);
     return Container(
       width: 52,
       decoration: BoxDecoration(
@@ -1061,7 +1083,9 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
                   return ChatPinPage(
                     conversationId: widget.conversationId,
                     conversationType: widget.conversationType,
-                    chatTitle: context.read<ChatViewModel>().chatTitle,
+                    chatTitle: context.select<ChatViewModel, String>(
+                      (vm) => vm.chatTitle,
+                    ),
                     isEmbedded: true,
                     onClose: _closeActivePanel,
                     chatUIConfig: chatUIConfig,
@@ -1175,7 +1199,7 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
 
   /// 移动端 AppBar action
   Widget _buildMobileAction(BuildContext context) {
-    return context.watch<ChatViewModel>().isMultiSelected
+    return context.select<ChatViewModel, bool>((vm) => vm.isMultiSelected)
         ? TextButton(
             onPressed: () {
               context.read<ChatViewModel>().isMultiSelected = false;
@@ -1238,7 +1262,8 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
     // 隐藏提示、去掉输入栏底部安全区，把空间留给消息列表和输入栏。
     final bool hideTipsForKeyboard =
         duo && View.of(context).viewInsets.bottom > 0;
-    final bool showWarningTips = context.watch<ChatViewModel>().showWarningTips;
+    final bool showWarningTips =
+        context.select<ChatViewModel, bool>((vm) => vm.showWarningTips);
     // Stack 默认会对非定位子节点使用 loose 约束。Duo 双屏右侧抽屉
     // 通过 Stack 承载聊天主体时，这会让聊天列按内容宽度收缩，
     // 进而导致底部输入栏无法铺满当前聊天面板。
@@ -1315,7 +1340,8 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
                         );
                       },
                       chatUIConfig: chatUIConfig,
-                      teamInfo: context.watch<ChatViewModel>().teamInfo,
+                      teamInfo: context
+                          .select<ChatViewModel, NIMTeam?>((vm) => vm.teamInfo),
                       onMessageItemClick: widget.onMessageItemClick ??
                           chatUIConfig
                               ?.messageClickListener?.onMessageItemClick,
@@ -1325,7 +1351,8 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
                     ),
                   ),
                 ),
-                if (context.watch<ChatViewModel>().isMultiSelected)
+                if (context
+                    .select<ChatViewModel, bool>((vm) => vm.isMultiSelected))
                   Container(
                     color: '#EFF1F3'.toColor(),
                     padding: const EdgeInsets.symmetric(vertical: 10),
@@ -1366,7 +1393,8 @@ class ChatPageState extends BaseState<ChatPage> with RouteAware {
                     ),
                   ),
                 Visibility(
-                  visible: !context.watch<ChatViewModel>().isMultiSelected,
+                  visible: !context
+                      .select<ChatViewModel, bool>((vm) => vm.isMultiSelected),
                   maintainState: true,
                   child: BottomInputField(
                     scrollController: autoController,

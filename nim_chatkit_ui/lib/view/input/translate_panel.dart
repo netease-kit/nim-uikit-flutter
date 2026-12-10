@@ -61,6 +61,7 @@ class _TranslatePanelState extends State<TranslatePanel> {
       _selectedLanguageKey,
       _languages.first.length > 0 ? _languages.first[0] : _languages.first,
     ).then((value) {
+      if (!mounted) return;
       setState(() {
         _selectedLanguage = value;
       });
@@ -83,6 +84,15 @@ class _TranslatePanelState extends State<TranslatePanel> {
         }
       }),
     );
+  }
+
+  @override
+  void dispose() {
+    for (final subscription in subscriptions) {
+      subscription.cancel();
+    }
+    subscriptions.clear();
+    super.dispose();
   }
 
   onInputTextChange() {

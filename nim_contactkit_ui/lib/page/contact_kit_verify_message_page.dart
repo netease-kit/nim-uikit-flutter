@@ -39,6 +39,9 @@ class _SystemNotifyPageState
 
   late TabController _tabController;
 
+  /// 验证消息的用户/群资料只查一次，避免列表重建时重复发起 Future。
+  final Map<String, Future<NotifyExtension>> _notifyExtCache = {};
+
   Widget _buildFriendItem(
     BuildContext context,
     ValidationFriendMessageMerged messageMerged,
@@ -111,7 +114,10 @@ class _SystemNotifyPageState
         children: [
           Expanded(
             child: FutureBuilder<NotifyExtension>(
-              future: message.getNotifyExt(),
+              future: _notifyExtCache.putIfAbsent(
+                'friend_${message.applicantAccountId}',
+                message.getNotifyExt,
+              ),
               builder: (context, snapShot) {
                 if (snapShot.data != null) {
                   messageMerged.user = snapShot.data?.fromUser;
@@ -346,7 +352,10 @@ class _SystemNotifyPageState
         children: [
           Expanded(
             child: FutureBuilder<NotifyExtension>(
-              future: message.getNotifyExt(),
+              future: _notifyExtCache.putIfAbsent(
+                'team_${message.teamId}_${message.operatorAccountId}',
+                message.getNotifyExt,
+              ),
               builder: (context, snapShot) {
                 if (snapShot.data != null) {
                   messageMerged.user = snapShot.data?.fromUser;

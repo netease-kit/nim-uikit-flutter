@@ -90,9 +90,15 @@ class _MinePageState extends State<MinePage> {
           width: 16,
         );
 
-    var nick = _loginService.userInfo?.name?.trim().isNotEmpty == true
-        ? _loginService.userInfo?.name?.trim()
-        : null;
+    // 昵称删除后 name 可能是空串，此时头像和昵称都要回退到账号，避免展示空白。
+    final String accountId =
+        _loginService.userInfo?.accountId ?? _userInfo?.accountId ?? '';
+    final String? rawNick =
+        _loginService.userInfo?.name?.trim().isNotEmpty == true
+            ? _loginService.userInfo?.name?.trim()
+            : _userInfo?.name?.trim();
+    final String displayName =
+        rawNick?.isNotEmpty == true ? rawNick! : accountId;
     final Widget page = Material(
       color: Colors.white,
       child: Column(
@@ -119,9 +125,7 @@ class _MinePageState extends State<MinePage> {
                   Avatar(
                     height: 60,
                     width: 60,
-                    name: _loginService.userInfo?.name ??
-                        _userInfo?.name ??
-                        _userInfo?.accountId,
+                    name: displayName,
                     fontSize: 22,
                     avatar: _loginService.userInfo?.avatar ?? _userInfo?.avatar,
                   ),
@@ -134,7 +138,7 @@ class _MinePageState extends State<MinePage> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          nick ?? _loginService.userInfo?.accountId ?? '',
+                          displayName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -146,8 +150,7 @@ class _MinePageState extends State<MinePage> {
                           height: 2,
                         ),
                         Text(
-                          S.of(context).tabMineAccount(
-                              _loginService.userInfo?.accountId ?? ''),
+                          S.of(context).tabMineAccount(accountId),
                           style: const TextStyle(
                               fontSize: 16, color: CommonColors.color_333333),
                         )

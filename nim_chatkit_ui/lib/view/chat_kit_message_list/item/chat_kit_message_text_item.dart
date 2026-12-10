@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:netease_common_ui/duo/duo_page_route.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -69,6 +70,189 @@ class ChatKitMessageTextItem extends StatefulWidget {
 }
 
 class ChatKitMessageTextState extends State<ChatKitMessageTextItem> {
+  static final RegExp _emojiPattern = RegExp("\\[[^\\[]{1,10}\\]");
+
+  String? _remoteExtensionSource;
+  dynamic _remoteExtensionCache;
+  bool _hasRemoteExtensionCache = false;
+
+  String? _matchesSource;
+  List<RegExpMatch>? _matchesCache;
+
+  String? _spansKey;
+  List<InlineSpan>? _spansCache;
+  List<GestureRecognizer> _spanRecognizers = <GestureRecognizer>[];
+
+  dynamic _getRemoteExtension() {
+    final source = widget.message.serverExtension;
+    if (_hasRemoteExtensionCache && _remoteExtensionSource == source) {
+      return _remoteExtensionCache;
+    }
+    dynamic parsed;
+    if (source?.isNotEmpty == true &&
+        !ChatMessageHelper.isReceivedMessageFromAi(widget.message)) {
+      parsed = jsonDecode(source!);
+    }
+    _remoteExtensionSource = source;
+    _remoteExtensionCache = parsed;
+    _hasRemoteExtensionCache = true;
+    return parsed;
+  }
+
+  List<RegExpMatch> _getEmojiMatches(String text) {
+    if (_matchesSource == text && _matchesCache != null) {
+      return _matchesCache!;
+    }
+    final matches = _emojiPattern.allMatches(text).toList(growable: false);
+    _matchesSource = text;
+    _matchesCache = matches;
+    return matches;
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatKitMessageTextItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.message, widget.message)) {
+      _hasRemoteExtensionCache = false;
+      _matchesSource = null;
+      _matchesCache = null;
+      _spansCache = null;
+      _spansKey = null;
+      final oldRecognizers = _spanRecognizers;
+      _spanRecognizers = <GestureRecognizer>[];
+      _disposeLater(oldRecognizers);
+    }
+  }
+
+  String _spansKeyFor(String text) {
+    return '${widget.message.messageClientId}|${widget.message.isSelf}|'
+        '${widget.keyword}|${widget.message.serverExtension}|'
+        '${identityHashCode(widget.chatUIConfig)}|${text.length}:${text.hashCode}';
+  }
+
+  List<InlineSpan> _getSpans(
+    BuildContext context,
+    String text,
+    dynamic remoteExtension,
+  ) {
+    final key = _spansKeyFor(text);
+    if (_spansCache != null && _spansKey == key) {
+      return _spansCache!;
+    }
+    final spans = _createSpans(context, text, remoteExtension);
+    final oldRecognizers = _spanRecognizers;
+    _spanRecognizers = _collectRecognizers(spans);
+    _disposeLater(oldRecognizers);
+    _spansCache = spans;
+    _spansKey = key;
+    return spans;
+  }
+
+  List<InlineSpan> _createSpans(
+    BuildContext context,
+    String text,
+    dynamic remoteExtension,
+  ) {
+    final matches = _getEmojiMatches(text);
+    final spans = <InlineSpan>[];
+    int preIndex = 0;
+    if (matches.isNotEmpty) {
+      for (final match in matches) {
+        if (match.start > preIndex) {
+          spans.addAll(
+            _buildTextSpans(
+              context,
+              text.substring(preIndex, match.start),
+              preIndex,
+              end: match.start,
+              chatUIConfig: widget.chatUIConfig,
+              remoteExtension: remoteExtension,
+            ),
+          );
+        }
+        var span = ChatMessageHelper.imageSpan(match.group(0));
+        if (span != null) {
+          spans.add(span);
+        } else if (match.group(0)?.isNotEmpty == true) {
+          spans.addAll(
+            _buildTextSpans(
+              context,
+              match.group(0)!,
+              0,
+              chatUIConfig: widget.chatUIConfig,
+              remoteExtension: remoteExtension,
+            ),
+          );
+        }
+        preIndex = match.end;
+      }
+      if (preIndex < text.length) {
+        spans.addAll(
+          _buildTextSpans(
+            context,
+            text.substring(preIndex),
+            preIndex,
+            chatUIConfig: widget.chatUIConfig,
+            remoteExtension: remoteExtension,
+          ),
+        );
+      }
+    } else {
+      spans.addAll(
+        _buildTextSpans(
+          context,
+          text,
+          0,
+          chatUIConfig: widget.chatUIConfig,
+          remoteExtension: remoteExtension,
+        ),
+      );
+    }
+    return spans;
+  }
+
+  List<GestureRecognizer> _collectRecognizers(List<InlineSpan> spans) {
+    final result = <GestureRecognizer>[];
+    void walk(InlineSpan span) {
+      if (span is! TextSpan) {
+        return;
+      }
+      if (span.recognizer != null) {
+        result.add(span.recognizer!);
+      }
+      final children = span.children;
+      if (children != null) {
+        for (final child in children) {
+          walk(child);
+        }
+      }
+    }
+
+    for (final span in spans) {
+      walk(span);
+    }
+    return result;
+  }
+
+  void _disposeLater(List<GestureRecognizer> recognizers) {
+    if (recognizers.isEmpty) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final recognizer in recognizers) {
+        recognizer.dispose();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final recognizer in _spanRecognizers) {
+      recognizer.dispose();
+    }
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final isRobotMessage =
@@ -111,66 +295,8 @@ class ChatKitMessageTextState extends State<ChatKitMessageTextItem> {
       );
     }
     final String text = widget.message.text ?? '';
-    var matches = RegExp("\\[[^\\[]{1,10}\\]").allMatches(text);
-    List<InlineSpan> spans = [];
-    int preIndex = 0;
-    var remoteExtension = null;
-    if (widget.message.serverExtension?.isNotEmpty == true &&
-        !ChatMessageHelper.isReceivedMessageFromAi(widget.message)) {
-      remoteExtension = jsonDecode(widget.message.serverExtension!);
-    }
-    if (matches.isNotEmpty) {
-      for (final match in matches) {
-        if (match.start > preIndex) {
-          spans.addAll(
-            _buildTextSpans(
-              context,
-              text.substring(preIndex, match.start),
-              preIndex,
-              end: match.start,
-              chatUIConfig: widget.chatUIConfig,
-              remoteExtension: remoteExtension,
-            ),
-          );
-        }
-        var span = ChatMessageHelper.imageSpan(match.group(0));
-        if (span != null) {
-          spans.add(span);
-        } else if (match.group(0)?.isNotEmpty == true) {
-          spans.addAll(
-            _buildTextSpans(
-              context,
-              match.group(0)!,
-              0,
-              chatUIConfig: widget.chatUIConfig,
-              remoteExtension: remoteExtension,
-            ),
-          );
-        }
-        preIndex = match.end;
-      }
-      if (preIndex < text.length) {
-        spans.addAll(
-          _buildTextSpans(
-            context,
-            text.substring(preIndex, text.length),
-            preIndex,
-            chatUIConfig: widget.chatUIConfig,
-            remoteExtension: remoteExtension,
-          ),
-        );
-      }
-    } else {
-      spans.addAll(
-        _buildTextSpans(
-          context,
-          text,
-          0,
-          chatUIConfig: widget.chatUIConfig,
-          remoteExtension: remoteExtension,
-        ),
-      );
-    }
+    final remoteExtension = _getRemoteExtension();
+    final spans = _getSpans(context, text, remoteExtension);
     Widget textContent = widget.maxLines == null
         ? Text.rich(TextSpan(children: spans))
         : Text.rich(

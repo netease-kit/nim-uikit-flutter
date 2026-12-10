@@ -44,6 +44,14 @@ void main() {
     expect(find.byType(CachedNetworkImage), findsOneWidget);
   });
 
+  test('download progress label shows a percentage', () {
+    expect(ChatThumbView.downloadProgressLabel(null), '');
+    expect(ChatThumbView.downloadProgressLabel(0), '0%');
+    expect(ChatThumbView.downloadProgressLabel(0.456), '46%');
+    expect(ChatThumbView.downloadProgressLabel(1), '100%');
+    expect(ChatThumbView.downloadProgressLabel(1.5), '100%');
+  });
+
   testWidgets('sent image still uses its local image', (tester) async {
     await tester.pumpWidget(buildThumb(buildMessage(isSelf: true)));
 

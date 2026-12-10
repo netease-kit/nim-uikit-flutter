@@ -58,6 +58,11 @@ class ContactListView extends StatefulWidget {
 }
 
 class ContactListViewState extends State<ContactListView> {
+  static final RegExp _azPattern = RegExp('[A-Z]');
+
+  List<ContactInfo>? _susCacheSource;
+  int? _susCacheSignature;
+  List<ISuspensionBeanImpl>? _susCache;
   ContactListConfig? get listConfig => widget.config?.contactListConfig;
 
   /// 桌面端当前 hover 的联系人 accountId
@@ -189,19 +194,47 @@ class ContactListViewState extends State<ContactListView> {
     );
   }
 
+  int _susSignature(List<ContactInfo> contactList) {
+    var hash = contactList.length;
+    for (final contact in contactList) {
+      hash = Object.hash(hash, contact.user.accountId, contact.getName());
+    }
+    return hash;
+  }
+
   List<ISuspensionBeanImpl> _getSusList(List<ContactInfo> contactList) {
-    List<ISuspensionBeanImpl> susList = List.empty(growable: true);
-    for (var contact in contactList) {
+    final signature = _susSignature(contactList);
+    if (identical(_susCacheSource, contactList) &&
+        _susCacheSignature == signature &&
+        _susCache != null) {
+      return _susCache!
+          .map((bean) => ISuspensionBeanImpl(
+                tagIndex: bean.tagIndex,
+                contactInfo: bean.contactInfo,
+              ))
+          .toList();
+    }
+
+    final susList = <ISuspensionBeanImpl>[];
+    for (final contact in contactList) {
       final name = contact.getName();
       String tag = PinyinHelper.getPinyinE(name).substring(0, 1).toUpperCase();
-      if (RegExp('[A-Z]').hasMatch(tag)) {
+      if (_azPattern.hasMatch(tag)) {
         susList.add(ISuspensionBeanImpl(tagIndex: tag, contactInfo: contact));
       } else {
         susList.add(ISuspensionBeanImpl(tagIndex: '#', contactInfo: contact));
       }
     }
     SuspensionUtil.sortListBySuspensionTag(susList);
-    return susList;
+    _susCacheSource = contactList;
+    _susCacheSignature = signature;
+    _susCache = susList;
+    return susList
+        .map((bean) => ISuspensionBeanImpl(
+              tagIndex: bean.tagIndex,
+              contactInfo: bean.contactInfo,
+            ))
+        .toList();
   }
 
   @override

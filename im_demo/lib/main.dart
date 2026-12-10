@@ -2,10 +2,11 @@
 // Use of this source code is governed by a MIT license that can be
 // found in the LICENSE file.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/cupertino.dart'show CupertinoPageTransitionsBuilder;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -57,6 +58,14 @@ void main() async {
   //       aMapIOSKey: IMDemoConfig.AMapIOS,
   //       aMapWebKey: IMDemoConfig.AMapWeb);
   // });
+  final savedLanguage = await ConfigRepo.getLanguage();
+  final systemLanguage =
+      WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+  // 仅跟随系统首选语言，避免非中文设备因次选语言含中文而匹配到中文。
+  CommonUIDefaultLanguage.commonDefaultLanguage =
+      savedLanguage == languageZh || savedLanguage == languageEn
+          ? savedLanguage
+          : (systemLanguage == languageZh ? languageZh : languageEn);
   runApp(const MainApp());
 }
 
@@ -121,16 +130,16 @@ class _MainAppState extends State<MainApp> {
 
   bool _hasReleasedAlog = false;
 
-  ///设置默认的语言，不设置则根据系统语言
-  void _setDefaultLanguage() async {
-    CommonUIDefaultLanguage.commonDefaultLanguage =
-        await ConfigRepo.getLanguage();
-  }
+  StreamSubscription<String>? _languageSubscription;
 
   @override
   void initState() {
     super.initState();
-    _setDefaultLanguage();
+    _languageSubscription = ConfigRepo.languageChangedNotifier.listen((lang) {
+      if (lang == languageZh || lang == languageEn) {
+        setState(() => CommonUIDefaultLanguage.commonDefaultLanguage = lang);
+      }
+    });
     _initPlugins();
     _initAIUser();
     if (!kIsWeb && (Platform.isMacOS || Platform.isWindows)) {
@@ -170,11 +179,13 @@ class _MainAppState extends State<MainApp> {
 
   @override
   void dispose() {
+    _languageSubscription?.cancel();
     _appLifecycleListener?.dispose();
     super.dispose();
   }
 
   Widget _buildMaterialApp(Widget home) {
+    final language = CommonUIDefaultLanguage.commonDefaultLanguage;
     return MaterialApp(
         navigatorKey: ChatUIToast.navigatorKey,
         // 开启指针事件重采样后，iOS 速度采样可能收到时间戳倒序的事件，
@@ -202,10 +213,11 @@ class _MainAppState extends State<MainApp> {
           // Duo 工具栏位于 Navigator 之上，弹框展示时需要跟随遮罩一起禁用。
           DuoModalRouteObserver.instance,
         ],
+        locale: language == null ? null : Locale(language),
         supportedLocales: IMKitClient.supportedLocales,
         theme: ThemeData(
           primaryColor: CommonColors.color_337eff,
-          pageTransitionsTheme: const PageTransitionsTheme(
+          pageTransitionsTheme: PageTransitionsTheme(
             builders: {
               TargetPlatform.android: CupertinoPageTransitionsBuilder(),
               TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),

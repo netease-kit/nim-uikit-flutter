@@ -41,6 +41,7 @@ class ConversationViewModel extends ChangeNotifier {
   bool _refreshingUnreadCount = false;
   bool _pendingUnreadCountRefresh = false;
   bool _disposed = false;
+  Timer? _unreadRefreshTimer;
   bool _refreshingVisibleUserInfo = false;
   final Set<String> _requestedVisibleUserIds = {};
 
@@ -102,6 +103,18 @@ class ConversationViewModel extends ChangeNotifier {
     } finally {
       _refreshingUnreadCount = false;
     }
+  }
+
+  /// 会话变更事件往往连续到达，250ms 内只查一次未读总数。
+  void _scheduleUnreadCallback() {
+    if (_disposed) {
+      return;
+    }
+    _unreadRefreshTimer?.cancel();
+    _unreadRefreshTimer = Timer(const Duration(milliseconds: 250), () {
+      _unreadRefreshTimer = null;
+      doUnreadCallback();
+    });
   }
 
   /// 补充会话信息，会话列表中的个人信息和群组信息都在这里填充
@@ -213,7 +226,7 @@ class ConversationViewModel extends ChangeNotifier {
             );
             // }
           }
-          doUnreadCallback();
+          _scheduleUnreadCallback();
         }
       }),
     );
@@ -223,7 +236,7 @@ class ConversationViewModel extends ChangeNotifier {
       ConversationRepo.onConversationDeleted().listen((event) {
         _logI('onConversationDeleted ${event.length}');
         _deleteItem(event);
-        doUnreadCallback();
+        _scheduleUnreadCallback();
       }),
     );
 
@@ -245,7 +258,7 @@ class ConversationViewModel extends ChangeNotifier {
         if (event.type == NIMConversationType.p2p) {
           subscribeP2PUserStatus([conversationInfo]);
         }
-        doUnreadCallback();
+        _scheduleUnreadCallback();
       }),
     );
 
@@ -299,14 +312,22 @@ class ConversationViewModel extends ChangeNotifier {
         for (final user in userList) {
           userMap[user.accountId] = user; // 直接以 id 为键，user 对象为值
         }
+        var hasChanged = false;
         conversationList.forEach((e) {
-          if (e.conversation.type == NIMConversationType.p2p) {
-            if (userMap.containsKey(e.targetId)) {
-              e.isOnline = userMap[e.targetId]?.statusType == 1;
+          if (e.conversation.type == NIMConversationType.p2p &&
+              userMap.containsKey(e.targetId)) {
+            final isOnline = userMap[e.targetId]?.statusType == 1;
+            if (e.isOnline != isOnline) {
+              e.isOnline = isOnline;
+              hasChanged = true;
             }
           }
         });
-        notifyListeners();
+        // 在线状态没有变化时不要通知监听方，避免分组列表因为一次滚动结束
+        // 的重复订阅而产生无意义的整表刷新。
+        if (hasChanged) {
+          notifyListeners();
+        }
       }),
     );
 
@@ -613,13 +634,22 @@ class ConversationViewModel extends ChangeNotifier {
     for (final user in cachedStatuses) {
       userMap[user.accountId] = user;
     }
+    var hasChanged = false;
     for (var e in _conversationList) {
       if (e.conversation.type == NIMConversationType.p2p &&
           userMap.containsKey(e.targetId)) {
-        e.isOnline = userMap[e.targetId]?.statusType == 1;
+        final isOnline = userMap[e.targetId]?.statusType == 1;
+        if (e.isOnline != isOnline) {
+          e.isOnline = isOnline;
+          hasChanged = true;
+        }
       }
     }
-    notifyListeners();
+    // 每次滚动结束都会重新订阅在线状态并命中缓存，状态无变化时无需通知，
+    // 否则会连带触发自定义分组/未读分组的整表刷新。
+    if (hasChanged) {
+      notifyListeners();
+    }
   }
 
   bool _isQuerying = false; // 标志位
@@ -719,7 +749,10 @@ class ConversationViewModel extends ChangeNotifier {
     if (!await haveConnectivity()) {
       return;
     }
-    this.deleteConversationById(conversationInfo.getConversationId());
+    deleteConversationById(
+      conversationInfo.getConversationId(),
+      clearMessageHistory: clearMessageHistory,
+    );
   }
 
   ///通过ID 删除会话
@@ -786,6 +819,8 @@ class ConversationViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _unreadRefreshTimer?.cancel();
+    _unreadRefreshTimer = null;
     _pendingUnreadCountRefresh = false;
     _logI('dispose');
     for (var element in subscriptions) {

@@ -1369,12 +1369,7 @@ class ChatMessageHelper {
 
   /// 是否是数字人发送的消息
   static bool isReceivedMessageFromAi(NIMMessage message) {
-    final aiConfig = message.aiConfig;
-    if (aiConfig != null) {
-      return aiConfig.aiStatus == NIMMessageAIStatus.response &&
-          aiConfig.accountId?.isNotEmpty == true;
-    }
-    return false;
+    return MessageHelper.getAiResponseAccountId(message) != null;
   }
 
   /// 是否是机器人发送的消息
@@ -1461,7 +1456,8 @@ Widget buildHistoryMessage(
           ),
           child: ChatKitMessageAudioItem(
             message: message,
-            showDirection: false,
+            // 搜索结果统一左对齐展示，自己发送的语音也不能按会话气泡方向右对齐。
+            showDirection: true,
           ),
         );
       }
@@ -1616,6 +1612,7 @@ void showForwardMessageDialog(BuildContext context, NIMMessage message) async {
     message.conversationId!,
     message.conversationType!,
   );
+  if (!context.mounted) return;
   ChatMessageHelper.showForwardSelector(context, (
     conversationId, {
     String? postScript,

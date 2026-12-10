@@ -93,6 +93,12 @@ class _BottomInputFieldState extends State<BottomInputField>
 
   String inputText = '';
 
+  /// 上一次真正参与 typing 判定的文本，用于过滤光标/选区变化。
+  String _lastTypingText = '';
+
+  /// 上一次发送 typing=true 的时间，用于持续输入时限流续期。
+  DateTime? _lastTypingSentAt;
+
   bool mute = false;
   bool _keyboardShow = false;
   bool _recording = false;
@@ -1297,12 +1303,23 @@ class _BottomInputFieldState extends State<BottomInputField>
       titleController.clear();
       inputText = '';
       _aitManager?.cleanAit();
+      // 普通移动端输入正在编辑时保留焦点，避免键盘先收起再弹出。
+      // 展开态仍需重建输入连接，确保 iOS 的换行键恢复为发送键。
+      final keepInputFocus = restoreInputFocus &&
+          !ChatKitUtils.isDesktopOrWeb &&
+          !_isExpanded &&
+          _focusNode.hasPrimaryFocus;
+      if (!keepInputFocus) {
+        _focusNode.unfocus();
+      }
       setState(() {
         _isExpanded = false;
       });
-      if (restoreInputFocus) {
-        //100ms 后重新Request focus，以此来弹出键盘
-        Future.delayed(Duration(milliseconds: 100)).then((value) {
+      if (restoreInputFocus && !keepInputFocus) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) {
+            return;
+          }
           _titleFocusNode.unfocus();
           _focusNode.requestFocus();
         });
@@ -1418,6 +1435,31 @@ class _BottomInputFieldState extends State<BottomInputField>
     }
   }
 
+  /// 只按“文本是否真实变化”同步正在输入状态。
+  ///
+  /// - 光标移动、选区变化不产生额外通知；
+  /// - 持续输入时最多每 3 秒续期一次 true，保持现有 5 秒对端超时语义；
+  /// - 清空立即发送 false。
+  void _notifyTypingIfNeeded(String text) {
+    if (text == _lastTypingText) {
+      return;
+    }
+    _lastTypingText = text;
+    if (text.isEmpty) {
+      _lastTypingSentAt = null;
+      _viewModel.sendInputNotification(false);
+      return;
+    }
+    final now = DateTime.now();
+    final lastSentAt = _lastTypingSentAt;
+    if (lastSentAt != null &&
+        now.difference(lastSentAt) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastTypingSentAt = now;
+    _viewModel.sendInputNotification(true);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1426,10 +1468,10 @@ class _BottomInputFieldState extends State<BottomInputField>
     titleController = TextEditingController();
     _viewModel = context.read<ChatViewModel>();
     inputController.addListener(() {
+      final text = inputController.text;
       if (_viewModel.conversationType == NIMConversationType.p2p) {
-        _viewModel.sendInputNotification(inputController.text.isNotEmpty);
-      } else if (inputText == inputController.text &&
-          _aitManager?.haveAitMember() == true) {
+        _notifyTypingIfNeeded(text);
+      } else if (inputText == text && _aitManager?.haveAitMember() == true) {
         //处理移动光标的问题
         var index = inputController.selection.baseOffset;
         var indexMoved = _aitManager?.resetAitCursor(index);
@@ -1529,6 +1571,9 @@ class _BottomInputFieldState extends State<BottomInputField>
     _titleFocusNode.dispose();
     _viewModel.removeListener(onViewModelChange);
     _aitManager?.dispose();
+    inputController.dispose();
+    titleController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -1847,7 +1892,13 @@ class _BottomInputFieldState extends State<BottomInputField>
 
   @override
   Widget build(BuildContext context) {
-    mute = context.watch<ChatViewModel>().mute;
+    mute = context.select<ChatViewModel, bool>((vm) => vm.mute);
+    // 订阅回复消息：设置/取消引用时只靠焦点或键盘尺寸变化触发的重建不可靠，
+    // 会表现为点击 ❎ 后引用栏不消失、或回复后引用栏偶现不显示。
+    final replyMessage =
+        context.select<ChatViewModel, ChatMessage?>((vm) => vm.replyMessage);
+    final isMultiSelected =
+        context.select<ChatViewModel, bool>((vm) => vm.isMultiSelected);
     if (mute) {
       _isExpanded = false;
       titleController.clear();
@@ -1858,7 +1909,7 @@ class _BottomInputFieldState extends State<BottomInputField>
       _currentType = ActionConstants.input;
     }
     String? hint = mute ? S.of(context).chatTeamAllMute : widget.hint;
-    if (context.read<ChatViewModel>().isMultiSelected) {
+    if (isMultiSelected) {
       _focusNode.unfocus();
       _titleFocusNode.unfocus();
     }
@@ -1913,7 +1964,7 @@ class _BottomInputFieldState extends State<BottomInputField>
                     ),
                   )
                 : Container(),
-            _viewModel.replyMessage != null && !_isExpanded
+            replyMessage != null && !_isExpanded
                 ? Container(
                     height: 36,
                     padding: const EdgeInsets.only(left: 11, right: 7),
@@ -1940,8 +1991,7 @@ class _BottomInputFieldState extends State<BottomInputField>
                           child: FutureBuilder<String>(
                             future: ChatMessageHelper.getReplayMessageTextById(
                               context,
-                              _viewModel
-                                  .replyMessage!.nimMessage.messageClientId!,
+                              replyMessage.nimMessage.messageClientId!,
                               _viewModel.conversationId,
                             ),
                             builder: (context, snapshot) {

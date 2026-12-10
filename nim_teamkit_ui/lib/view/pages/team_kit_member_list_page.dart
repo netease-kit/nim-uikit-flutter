@@ -77,7 +77,7 @@ class TeamKitMemberListPageState extends BaseState<TeamKitMemberListPage> {
   ScrollController _scrollController = ScrollController();
 
   void _onFilterChange(String text, BuildContext context) {
-    context.read<TeamSettingViewModel>().filterByText(text);
+    context.read<TeamSettingViewModel>().filterByTextDebounced(text);
   }
 
   OutlineInputBorder _border() => const OutlineInputBorder(
