@@ -34,6 +34,19 @@ import '../../view_model/chat_view_model.dart';
 import 'history_read_position_entry.dart';
 import 'item/chat_kit_message_item.dart';
 
+typedef _MessageListVmState = ({
+  int revision,
+  int count,
+  int? anchorDate,
+  HistoryReadPositionState historyState,
+  int historyCount,
+  String displayCount,
+  bool historyLoading,
+  bool multiSelect,
+  int newCount,
+  int newOtherCount,
+});
+
 class ChatKitMessageList extends StatefulWidget {
   final AutoScrollController scrollController;
 
@@ -90,6 +103,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
   bool isInCurrentPage = true;
 
   bool _wasAtLatestMessageBeforePush = false;
+  bool _startedMultiSelectAtLatest = false;
 
   bool _showScrollToBottom = false;
 
@@ -110,12 +124,14 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
   // 而拉取 asc 方向新消息，造成列表重建 + pivot 飘移，最终定位失败。
   // 在 _scrollToIndex 触发时置 true，动画结束后再置 false。
   bool _scrollingToAnchor = false;
+  int _anchorScrollGeneration = 0;
 
   // 正在执行“回到底部”的程序化滚动。用于避免滚动监听在动画过程中再次
   // 修改按钮状态或触发额外逻辑，导致滚动回弹甚至出现列表卡住的现象。
   bool _scrollingToBottom = false;
 
   Timer? _scrollToBottomGuardTimer;
+  bool _scrollToBottomRecheckScheduled = false;
 
   DateTime? _lastScrollToBottomFinishedAt;
   bool _forceNextScrollToBottom = false;
@@ -126,14 +142,44 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
   /// 控制器可能由聊天页/ViewModel 持有并比消息列表活得更久，必须在
   /// [dispose] 时移除，否则异步滚动完成后仍会回调已销毁的 State。
   VoidCallback? _scrollControllerListener;
+  late final ChatViewModel _viewModel;
 
   // 用户点击"查看更下方消息/回到底部"后，忽略路由入参自带的初始 anchor，
   // 避免重新拉取最新消息后 build 又根据 widget.anchorDate/widget.anchor
   // 回写 pivot，导致列表重新围绕历史锚点布局，进而出现"按钮点了但没到底"。
   bool _ignoreRouteAnchor = false;
 
+  /// 默认菜单动作只依赖列表 State 与自定义动作，避免每个 item 每次 build 重建。
+  PopMenuAction? _cachedPopMenuActions;
+
+  PopMenuAction get _popMenuActions =>
+      _cachedPopMenuActions ??= getDefaultPopMenuActions(widget.popMenuAction);
+
   void _logI(String content) {
     Alog.i(tag: 'ChatKit', moduleName: 'message list', content: content);
+  }
+
+  /// 是否正在进行引用消息/历史锚点定位。
+  ///
+  /// 定位期间不能同时执行“回到底部”，否则两种滚动会互相抢占位置。
+  bool get _isAnchorNavigationInProgress =>
+      _scrollingToAnchor ||
+      findAnchor != null ||
+      findAnchorDate != null ||
+      _viewModel.findAnchorDate != null;
+
+  /// 终止仍在进行的“回到底部”会话。
+  ///
+  /// 该会话会以 120ms 的间隔反复 jump 到 minScrollExtent，直到 3 秒
+  /// 保护定时器结束。如果用户此时点击引用消息发起定位，回到底部的
+  /// jump 会不断打断定位动画（scroll_to_index 会重试），表现为页面
+  /// 反复滚动、闪烁。定位开始前必须先结束该会话。
+  void _abortScrollToBottomForAnchorNavigation() {
+    // 取消可能尚未执行的“回到底部”请求，避免它在定位开始后又触发一次滚动。
+    _forceNextScrollToBottom = false;
+    if (_scrollingToBottom || _scrollToBottomGuardTimer != null) {
+      _finishScrollToBottom();
+    }
   }
 
   bool _onMessageCopy(ChatMessage message) {
@@ -160,6 +206,10 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
   }
 
   _scrollToMessageByRefer(NIMMessageRefer messageRefer) async {
+    // 用户主动定位引用消息时，必须终止可能仍在进行的“回到底部”会话，
+    // 否则该会话会持续把列表拉回底部，与定位动画互相抢占，
+    // 表现为跳转过程中列表反复滚动、闪烁。
+    _abortScrollToBottomForAnchorNavigation();
     final viewModel = context.read<ChatViewModel>();
     var index = viewModel.messageList.indexWhere(
       (element) =>
@@ -200,6 +250,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
       return e.nimMessage.createTime! <= anchorDate;
     });
     if (index >= 0) {
+      final anchorGeneration = _anchorScrollGeneration;
       // Update the pivot during this build so CustomScrollView lays out with
       // the final center before scrollToIndex reads its coordinates.
       findAnchorDate = null;
@@ -208,7 +259,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
           ? list[index].nimMessage.messageClientId
           : list.first.nimMessage.messageClientId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
+        if (!mounted || anchorGeneration != _anchorScrollGeneration) {
           return;
         }
         // Clear the ViewModel anchor before scrolling to avoid another pass.
@@ -248,6 +299,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
       // the center and scrolling in the same post-frame callback can leave the
       // controller at an offset outside the new extents and show a blank list.
       findAnchor = null;
+      findAnchorDate = null;
       _pivotMessageIndex = null;
       _pivotMessageId = index < list.length - 1
           ? list[index].nimMessage.messageClientId
@@ -256,6 +308,10 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
         if (!mounted) {
           return;
         }
+        // 消息锚点已经接管定位，清理 ViewModel 上的时间锚点。否则后续
+        // 任意重建（新消息、滚动状态变化等）都会再次触发按时间定位，
+        // 导致页面反复滚动回锚点。
+        viewModel.clearFindAnchorDate();
         _scrollToIndex(index);
       });
     } else {
@@ -273,7 +329,10 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
     if (!mounted) {
       return false;
     }
+    // 定位动画开始前先结束“回到底部”会话，避免其 jump 打断定位。
+    _abortScrollToBottomForAnchorNavigation();
     final vm = context.read<ChatViewModel>();
+    final anchorGeneration = _anchorScrollGeneration;
     final msgLen = vm.messageList.length;
     // 如果键盘弹出则滚动到begin,否则滚动到middle
     var bottom = MediaQuery.of(context).viewInsets.bottom;
@@ -301,7 +360,9 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
       await Future<void>.delayed(
         scrollDuration + const Duration(milliseconds: 200),
       );
-      if (!mounted) return false;
+      if (!mounted || anchorGeneration != _anchorScrollGeneration) {
+        return false;
+      }
       _scrollingToAnchor = false;
       final targetMessage = index >= 0 && index < vm.messageList.length
           ? vm.messageList[index].nimMessage
@@ -316,6 +377,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
       return true;
     } catch (_) {
       _scrollingToAnchor = false;
+      if (anchorGeneration != _anchorScrollGeneration) return false;
       if (mounted &&
           vm.historyReadPositionState == HistoryReadPositionState.locating) {
         final targetMessage = index >= 0 && index < vm.messageList.length
@@ -334,7 +396,9 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
     if (_scrollingToBottom) {
       return false;
     }
-    if (vm.isMultiSelected) {
+    if (vm.isMultiSelected &&
+        vm.newMessages.isEmpty &&
+        !vm.hasMoreNewerMessages) {
       return false;
     }
     if (vm.hasMoreNewerMessages || vm.newMessages.isNotEmpty) {
@@ -481,6 +545,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
     _scrollToBottomSessionId++;
     _scrollToBottomGuardTimer?.cancel();
     _scrollToBottomGuardTimer = null;
+    _scrollToBottomRecheckScheduled = false;
     _scrollingToBottom = false;
     _lastScrollToBottomFinishedAt = DateTime.now();
     if (!mounted) {
@@ -491,6 +556,11 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
 
   void _settleScrollToBottom({required int sessionId, int attempt = 0}) {
     if (sessionId != _scrollToBottomSessionId || !_scrollingToBottom) {
+      return;
+    }
+    // 用户已经开始定位引用消息/历史锚点，不能再把列表拉回底部。
+    if (_isAnchorNavigationInProgress) {
+      _finishScrollToBottom();
       return;
     }
     if (!mounted || !widget.scrollController.hasClients) {
@@ -507,7 +577,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
           _showScrollToBottom = false;
         });
       }
-      _finishScrollToBottom();
+      _scheduleScrollToBottomRecheck(sessionId);
       return;
     }
 
@@ -518,7 +588,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
           _showScrollToBottom = false;
         });
       }
-      _finishScrollToBottom();
+      _scheduleScrollToBottomRecheck(sessionId);
       return;
     }
 
@@ -530,6 +600,23 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
           attempt: attempt + 1,
         );
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _scheduleScrollToBottomRecheck(int sessionId) {
+    if (_scrollToBottomRecheckScheduled) return;
+    _scrollToBottomRecheckScheduled = true;
+    Future<void>.delayed(const Duration(milliseconds: 120), () {
+      _scrollToBottomRecheckScheduled = false;
+      if (!mounted ||
+          !_scrollingToBottom ||
+          sessionId != _scrollToBottomSessionId ||
+          _isAnchorNavigationInProgress) {
+        return;
+      }
+      _settleScrollToBottom(sessionId: sessionId);
     });
   }
 
@@ -621,8 +708,11 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
   }
 
   bool _onMessageMultiSelect(ChatMessage message) {
-    context.read<ChatViewModel>().isMultiSelected = true;
-    context.read<ChatViewModel>().addSelectedMessage(message.nimMessage);
+    if (!_viewModel.isMultiSelected) {
+      _startedMultiSelectAtLatest = _isAtLatestMessage();
+    }
+    _viewModel.isMultiSelected = true;
+    _viewModel.addSelectedMessage(message.nimMessage);
     hideKeyboard();
     return true;
   }
@@ -792,11 +882,18 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
         ModalRoute.of(context)!,
       );
     });
+    _viewModel = context.read<ChatViewModel>();
+    _viewModel.captureSelectedMessagesDeleteViewport =
+        _captureSelectedMessagesDeleteViewport;
     _initScrollController();
   }
 
   @override
   void dispose() {
+    if (_viewModel.captureSelectedMessagesDeleteViewport ==
+        _captureSelectedMessagesDeleteViewport) {
+      _viewModel.captureSelectedMessagesDeleteViewport = null;
+    }
     final listener = _scrollControllerListener;
     if (listener != null) {
       widget.scrollController.removeListener(listener);
@@ -807,6 +904,67 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
     super.dispose();
   }
 
+  bool _isAtLatestMessage() {
+    final controller = widget.scrollController;
+    return !_viewModel.hasMoreNewerMessages &&
+        findAnchor == null &&
+        findAnchorDate == null &&
+        _viewModel.findAnchorDate == null &&
+        controller.hasClients &&
+        controller.position.hasContentDimensions &&
+        controller.offset <= controller.position.minScrollExtent + 1;
+  }
+
+  void Function(List<NIMMessage>)? _captureSelectedMessagesDeleteViewport() {
+    if (_isAtLatestMessage()) return (_) => _returnToLatestMessage();
+    // 如果从底部往上选中并删除最新消息，回到删除后的底部；
+    // 在历史区域进入多选或只删除中间消息时，不发起主动滚动。
+    if (!_startedMultiSelectAtLatest ||
+        _viewModel.hasMoreNewerMessages ||
+        _viewModel.messageCount == 0) {
+      return null;
+    }
+    final latest = _viewModel.messageAt(0).nimMessage;
+    return (deleted) {
+      final removedLatest = deleted.any((message) {
+        final serverId = latest.messageServerId;
+        if (serverId != null &&
+            serverId.isNotEmpty &&
+            serverId != '0' &&
+            serverId != '-1' &&
+            serverId == message.messageServerId) {
+          return true;
+        }
+        final clientId = latest.messageClientId;
+        return identical(latest, message) ||
+            (clientId?.isNotEmpty == true &&
+                clientId == message.messageClientId);
+      });
+      if (removedLatest) _returnToLatestMessage();
+    };
+  }
+
+  void _returnToLatestMessage() {
+    if (!mounted) return;
+    // 退出历史窗口的 pivot，随后复用「回到最新消息」的补拉取和滚动逻辑。
+    findAnchor = null;
+    findAnchorDate = null;
+    _ignoreRouteAnchor = true;
+    _pivotMessageId = null;
+    _pivotMessageIndex = null;
+    _anchorScrollGeneration++;
+    _scrollingToAnchor = false;
+    if (widget.scrollController.hasClients) {
+      final position = widget.scrollController.position;
+      if (position.hasContentDimensions) {
+        position.jumpTo(position.pixels);
+      }
+    }
+    _forceNextScrollToBottom = true;
+    _viewModel.clearFindAnchorDate();
+    _viewModel.srollToNewMessage(forceRefresh: true);
+  }
+
   //收到新消息后滑动到底部，对齐原生端交互
   _scrollToBottom() {
     if (!mounted) {
@@ -814,6 +972,12 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
     }
     final forceScroll = _forceNextScrollToBottom;
     _forceNextScrollToBottom = false;
+    // 正在定位引用消息/历史锚点时，新消息或发送消息触发的“回到底部”
+    // 不能抢占定位滚动，否则会把用户从目标消息处拉走。
+    if (!forceScroll && _isAnchorNavigationInProgress) {
+      _logI('_scrollToBottom ignored during anchor navigation');
+      return;
+    }
     final now = DateTime.now();
     if (!forceScroll && _lastScrollToBottomFinishedAt != null) {
       final gap = now.difference(_lastScrollToBottomFinishedAt!);
@@ -822,7 +986,8 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
       }
     }
     if (_scrollingToBottom) {
-      return;
+      if (!forceScroll) return;
+      _finishScrollToBottom();
     }
     _logI('_scrollToBottom');
     if (!widget.scrollController.hasClients) {
@@ -832,7 +997,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
     final sessionId = _scrollToBottomSessionId;
     _scrollingToBottom = true;
     _scrollToBottomGuardTimer?.cancel();
-    _scrollToBottomGuardTimer = Timer(const Duration(seconds: 2), () {
+    _scrollToBottomGuardTimer = Timer(const Duration(seconds: 3), () {
       _finishScrollToBottom();
     });
     if (_showScrollToBottom) {
@@ -855,7 +1020,9 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
         }
         _settleScrollToBottom(sessionId: sessionId);
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   _initScrollController() {
@@ -966,6 +1133,9 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
   @override
   void didUpdateWidget(covariant ChatKitMessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.popMenuAction, widget.popMenuAction)) {
+      _cachedPopMenuActions = null;
+    }
     if (identical(oldWidget.scrollController, widget.scrollController)) {
       return;
     }
@@ -978,13 +1148,13 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
   }
 
   Widget _buildMessageItem(ChatViewModel chatViewModel, int index) {
-    if (index < 0 || index >= chatViewModel.messageList.length) {
+    final int count = chatViewModel.messageCount;
+    if (index < 0 || index >= count) {
       return const SizedBox.shrink();
     }
-    ChatMessage message = chatViewModel.messageList[index];
-    ChatMessage? lastMessage = index < chatViewModel.messageList.length - 1
-        ? chatViewModel.messageList[index + 1]
-        : null;
+    ChatMessage message = chatViewModel.messageAt(index);
+    ChatMessage? lastMessage =
+        index < count - 1 ? chatViewModel.messageAt(index + 1) : null;
     Widget item = AutoScrollTag(
       controller: widget.scrollController,
       index: index,
@@ -995,7 +1165,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
         chatMessage: message,
         messageBuilder: widget.messageBuilder,
         lastMessage: lastMessage,
-        popMenuAction: getDefaultPopMenuActions(widget.popMenuAction),
+        popMenuAction: _popMenuActions,
         scrollToIndex: _scrollToMessageByRefer,
         onTapFailedMessage: _resendMessage,
         onTapAvatar: widget.onTapAvatar,
@@ -1015,8 +1185,22 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<ChatViewModel>(
-      builder: (cnt, chatViewModel, child) {
+    return Selector<ChatViewModel, _MessageListVmState>(
+      selector: (_, vm) => (
+        revision: vm.messageListRevision,
+        count: vm.messageCount,
+        anchorDate: vm.findAnchorDate,
+        historyState: vm.historyReadPositionState,
+        historyCount: vm.historyReadPositionCount ?? -1,
+        displayCount: vm.historyReadPositionDisplayCount,
+        historyLoading: vm.historyReadPositionLoading,
+        multiSelect: vm.isMultiSelected,
+        newCount: vm.newMessages.length,
+        newOtherCount:
+            vm.newMessages.where((m) => m.nimMessage.isSelf != true).length,
+      ),
+      builder: (cnt, _, child) {
+        final chatViewModel = cnt.read<ChatViewModel>();
         // 动态定位：当 ViewModel.findAnchorDate 更新时（如从历史搜索定位），
         // 同步到 state 的 findAnchorDate，确保 build 重绘时触发滚动
         if (chatViewModel.findAnchorDate != null && findAnchorDate == null) {
@@ -1210,23 +1394,7 @@ class ChatKitMessageListState extends State<ChatKitMessageList>
                   child: GestureDetector(
                     key: const Key('chat-new-message-entry'),
                     onTap: () {
-                      // 1. 清理来自历史搜索定位的锚点 / pivot 缓存。这里不调用
-                      //    setState，避免触发一次 "中间空列表 + shrinkWrap 切换"
-                      //    的 rebuild；State 字段直接赋值即可，下次 fetch 完成
-                      //    notifyListeners 触发 rebuild 时会读取到最新值。
-                      findAnchor = null;
-                      findAnchorDate = null;
-                      _ignoreRouteAnchor = true;
-                      _forceNextScrollToBottom = true;
-                      _pivotMessageId = null;
-                      _pivotMessageIndex = null;
-                      chatViewModel.clearFindAnchorDate();
-                      // 2. 触发 ChatViewModel 滑动到底部 / 拉取最新消息：
-                      //    - hasMoreNewerMessages == true：清空列表并重新拉取最新
-                      //      100 条，拉取完成后回调 _scrollToBottom 进行滚动；
-                      //    - hasMoreNewerMessages == false：插入缓存的 newMessages
-                      //      并直接调用 _scrollToBottom。
-                      chatViewModel.srollToNewMessage();
+                      _returnToLatestMessage();
                     },
                     child: Container(
                       padding: EdgeInsets.symmetric(

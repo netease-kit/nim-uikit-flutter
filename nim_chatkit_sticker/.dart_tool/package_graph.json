@@ -5,7 +5,7 @@
   "packages": [
     {
       "name": "nim_chatkit_sticker",
-      "version": "10.9.70",
+      "version": "10.9.80",
       "dependencies": [
         "flutter",
         "netease_corekit",
@@ -54,7 +54,7 @@
     },
     {
       "name": "nim_chatkit_ui",
-      "version": "10.9.70",
+      "version": "10.9.80",
       "dependencies": [
         "audioplayers",
         "cached_network_image",
@@ -64,6 +64,7 @@
         "extended_text_field",
         "file_picker",
         "flutter",
+        "flutter_cache_manager",
         "flutter_image_compress",
         "flutter_localizations",
         "flutter_markdown",
@@ -549,6 +550,22 @@
       ]
     },
     {
+      "name": "flutter_cache_manager",
+      "version": "3.5.0",
+      "dependencies": [
+        "clock",
+        "collection",
+        "file",
+        "flutter",
+        "http",
+        "path",
+        "path_provider",
+        "rxdart",
+        "sqflite",
+        "uuid"
+      ]
+    },
+    {
       "name": "cached_network_image",
       "version": "3.4.1",
       "dependencies": [
@@ -594,7 +611,7 @@
     },
     {
       "name": "nim_core_v2",
-      "version": "10.9.93",
+      "version": "10.10.0",
       "dependencies": [
         "flutter",
         "hawk_meta",
@@ -638,7 +655,7 @@
     },
     {
       "name": "nim_chatkit",
-      "version": "10.9.70",
+      "version": "10.9.80",
       "dependencies": [
         "collection",
         "crypto",
@@ -662,7 +679,7 @@
     },
     {
       "name": "netease_common_ui",
-      "version": "10.9.70",
+      "version": "10.9.80",
       "dependencies": [
         "cached_network_image",
         "connectivity_plus",
@@ -1305,26 +1322,27 @@
       ]
     },
     {
+      "name": "sqflite",
+      "version": "2.4.6",
+      "dependencies": [
+        "flutter",
+        "path",
+        "sqflite_android",
+        "sqflite_common",
+        "sqflite_darwin",
+        "sqflite_platform_interface"
+      ]
+    },
+    {
+      "name": "rxdart",
+      "version": "0.28.0",
+      "dependencies": []
+    },
+    {
       "name": "octo_image",
       "version": "2.1.4",
       "dependencies": [
         "flutter"
-      ]
-    },
-    {
-      "name": "flutter_cache_manager",
-      "version": "3.5.0",
-      "dependencies": [
-        "clock",
-        "collection",
-        "file",
-        "flutter",
-        "http",
-        "path",
-        "path_provider",
-        "rxdart",
-        "sqflite",
-        "uuid"
       ]
     },
     {
@@ -1465,7 +1483,7 @@
     },
     {
       "name": "nim_core_v2_web",
-      "version": "10.9.91",
+      "version": "10.10.0",
       "dependencies": [
         "flutter",
         "flutter_web_plugins",
@@ -1476,21 +1494,21 @@
     },
     {
       "name": "nim_core_v2_macos",
-      "version": "10.9.91",
+      "version": "10.10.0",
       "dependencies": [
         "flutter"
       ]
     },
     {
       "name": "nim_core_v2_windows",
-      "version": "10.9.91",
+      "version": "10.10.0",
       "dependencies": [
         "flutter"
       ]
     },
     {
       "name": "nim_core_v2_platform_interface",
-      "version": "10.9.92",
+      "version": "10.10.0",
       "dependencies": [
         "flutter",
         "json_annotation",
@@ -1508,18 +1526,6 @@
         "flutter_web_plugins",
         "logging",
         "meta"
-      ]
-    },
-    {
-      "name": "sqflite",
-      "version": "2.4.6",
-      "dependencies": [
-        "flutter",
-        "path",
-        "sqflite_android",
-        "sqflite_common",
-        "sqflite_darwin",
-        "sqflite_platform_interface"
       ]
     },
     {
@@ -1739,9 +1745,45 @@
       ]
     },
     {
-      "name": "rxdart",
-      "version": "0.28.0",
-      "dependencies": []
+      "name": "sqflite_common",
+      "version": "2.5.17",
+      "dependencies": [
+        "meta",
+        "path",
+        "synchronized"
+      ]
+    },
+    {
+      "name": "sqflite_platform_interface",
+      "version": "2.4.4",
+      "dependencies": [
+        "flutter",
+        "meta",
+        "platform",
+        "plugin_platform_interface",
+        "sqflite_common"
+      ]
+    },
+    {
+      "name": "sqflite_darwin",
+      "version": "2.4.6",
+      "dependencies": [
+        "flutter",
+        "meta",
+        "path",
+        "sqflite_common",
+        "sqflite_platform_interface"
+      ]
+    },
+    {
+      "name": "sqflite_android",
+      "version": "2.4.6",
+      "dependencies": [
+        "flutter",
+        "path",
+        "sqflite_common",
+        "sqflite_platform_interface"
+      ]
     },
     {
       "name": "file_selector_windows",
@@ -1794,47 +1836,6 @@
       "name": "logging",
       "version": "1.3.0",
       "dependencies": []
-    },
-    {
-      "name": "sqflite_common",
-      "version": "2.5.17",
-      "dependencies": [
-        "meta",
-        "path",
-        "synchronized"
-      ]
-    },
-    {
-      "name": "sqflite_platform_interface",
-      "version": "2.4.4",
-      "dependencies": [
-        "flutter",
-        "meta",
-        "platform",
-        "plugin_platform_interface",
-        "sqflite_common"
-      ]
-    },
-    {
-      "name": "sqflite_darwin",
-      "version": "2.4.6",
-      "dependencies": [
-        "flutter",
-        "meta",
-        "path",
-        "sqflite_common",
-        "sqflite_platform_interface"
-      ]
-    },
-    {
-      "name": "sqflite_android",
-      "version": "2.4.6",
-      "dependencies": [
-        "flutter",
-        "path",
-        "sqflite_common",
-        "sqflite_platform_interface"
-      ]
     },
     {
       "name": "shared_preferences_windows",

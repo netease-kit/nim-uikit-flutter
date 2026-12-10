@@ -13,13 +13,14 @@ Widget getSingleMiddleEllipsisText(String? data, {TextStyle? style}) {
         maxLines: 1,
         textDirection: TextDirection.ltr,
       )..layout(minWidth: 0, maxWidth: double.infinity);
-      final exceedWidth = (textPainter.size.width - constrain.maxWidth).toInt();
-      if (exceedWidth > 0) {
+      final textWidth = textPainter.width;
+      final exceedWidth = textWidth - constrain.maxWidth;
+      if (exceedWidth >= 1) {
         final exceedLength =
-            (exceedWidth / textPainter.size.width * info.length).toInt();
+            (exceedWidth.toInt() / textWidth * info.length).toInt();
         final index = (info.length - exceedLength) ~/ 2;
-        info =
-            "${info.substring(0, index)}...${info.substring(index + exceedLength + 4)}";
+        final end = (index + exceedLength + 4).clamp(index, info.length);
+        info = "${info.substring(0, index)}...${info.substring(end)}";
       }
       return Text(info, maxLines: 1, style: style);
     },

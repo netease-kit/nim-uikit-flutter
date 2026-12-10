@@ -402,7 +402,8 @@ class _MobileMenuContentState extends State<_MobileMenuContent> {
       builder: (context, constraints) {
         const enabledItemWidth = 40.0;
         final rowItemCount = math.min(actions.length, 5);
-        final spacing = widget.reactionEnabled && rowItemCount > 1
+        final useExpandedSpacing = widget.reactionEnabled && rowItemCount > 2;
+        final spacing = useExpandedSpacing
             ? math.max(
                 0.0,
                 (constraints.maxWidth - enabledItemWidth * rowItemCount) /

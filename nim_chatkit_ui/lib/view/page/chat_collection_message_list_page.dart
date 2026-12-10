@@ -206,7 +206,7 @@ class ChatCollectionMessageListPageState
             children: [
               Avatar(
                 avatar: message.avatar,
-                name: message.senderName,
+                name: message.senderAvatarName ?? message.senderName,
                 width: 32,
                 height: 32,
               ),

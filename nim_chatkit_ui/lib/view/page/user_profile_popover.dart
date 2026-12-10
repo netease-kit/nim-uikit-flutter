@@ -171,6 +171,7 @@ class _UserProfilePopoverWidgetState extends State<_UserProfilePopoverWidget>
     final result = await ContactRepo.updateSelfUserProfile(params);
     if (result.isSuccess) {
       _logI('Signature updated successfully');
+      if (!mounted) return;
       setState(() {
         _isEditingSignature = false;
       });

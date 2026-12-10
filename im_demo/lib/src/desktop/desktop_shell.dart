@@ -66,7 +66,8 @@ class _DesktopShellState extends State<DesktopShell> {
   final DesktopContentController _controller = DesktopContentController();
   late final TapGestureRecognizer _reportTapRecognizer;
 
-  int _chatUnreadCount = 0;
+  final ValueNotifier<int> _chatUnreadNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> _contactUnreadNotifier = ValueNotifier<int>(0);
   int _contactUnreadCount = 0;
   int _teamActionsUnreadCount = 0;
   bool _refreshingChatUnreadCount = false;
@@ -91,10 +92,9 @@ class _DesktopShellState extends State<DesktopShell> {
   void _onNavChanged() {
     if (_controller.currentNavIndex == 1 &&
         (_contactUnreadCount > 0 || _teamActionsUnreadCount > 0)) {
-      setState(() {
-        _contactUnreadCount = 0;
-        _teamActionsUnreadCount = 0;
-      });
+      _contactUnreadCount = 0;
+      _teamActionsUnreadCount = 0;
+      _contactUnreadNotifier.value = 0;
     }
   }
 
@@ -125,9 +125,9 @@ class _DesktopShellState extends State<DesktopShell> {
     _subscriptions.add(
       ContactRepo.addApplicationUnreadCountNotifier.listen((count) {
         if (!mounted) return;
-        setState(() {
-          _contactUnreadCount = count;
-        });
+        _contactUnreadCount = count;
+        _contactUnreadNotifier.value =
+            _contactUnreadCount + _teamActionsUnreadCount;
       }),
     );
 
@@ -135,9 +135,9 @@ class _DesktopShellState extends State<DesktopShell> {
     _subscriptions.add(
       TeamRepo.teamActionsUnreadCountNotifier.listen((count) {
         if (!mounted) return;
-        setState(() {
-          _teamActionsUnreadCount = count;
-        });
+        _teamActionsUnreadCount = count;
+        _contactUnreadNotifier.value =
+            _contactUnreadCount + _teamActionsUnreadCount;
       }),
     );
 
@@ -173,9 +173,7 @@ class _DesktopShellState extends State<DesktopShell> {
           return;
         }
         if (result.isSuccess && result.data != null) {
-          setState(() {
-            _chatUnreadCount = result.data!;
-          });
+          _chatUnreadNotifier.value = result.data!;
         }
       } while (_pendingChatUnreadCountRefresh);
     } finally {
@@ -192,6 +190,8 @@ class _DesktopShellState extends State<DesktopShell> {
       sub.cancel();
     }
     _reportTapRecognizer.dispose();
+    _chatUnreadNotifier.dispose();
+    _contactUnreadNotifier.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -312,13 +312,18 @@ class _DesktopShellState extends State<DesktopShell> {
               const SizedBox(height: 24),
 
               // 会话导航（红点由 ConversationPage.onUnreadCountChanged 驱动）
-              _buildSvgNavItemWithLabel(
-                svgNormal: 'assets/ic_chat_desktop.svg',
-                svgSelected: 'assets/ic_chat_desktop_selected.svg',
-                label: S.of(context).tabChat,
-                index: 0,
-                isActive: controller.currentNavIndex == 0,
-                hasUnread: _chatUnreadCount > 0,
+              ValueListenableBuilder<int>(
+                valueListenable: _chatUnreadNotifier,
+                builder: (context, unreadCount, _) {
+                  return _buildSvgNavItemWithLabel(
+                    svgNormal: 'assets/ic_chat_desktop.svg',
+                    svgSelected: 'assets/ic_chat_desktop_selected.svg',
+                    label: S.of(context).tabChat,
+                    index: 0,
+                    isActive: controller.currentNavIndex == 0,
+                    hasUnread: unreadCount > 0,
+                  );
+                },
               ),
 
               const SizedBox(height: 4),
@@ -335,13 +340,18 @@ class _DesktopShellState extends State<DesktopShell> {
               const SizedBox(height: 4),
 
               // 通讯录导航
-              _buildSvgNavItemWithLabel(
-                svgNormal: 'assets/ic_contact_desktop.svg',
-                svgSelected: 'assets/ic_contact_desktop_selected.svg',
-                label: S.of(context).contact,
-                index: 1,
-                isActive: controller.currentNavIndex == 1,
-                hasUnread: (_contactUnreadCount + _teamActionsUnreadCount) > 0,
+              ValueListenableBuilder<int>(
+                valueListenable: _contactUnreadNotifier,
+                builder: (context, unreadCount, _) {
+                  return _buildSvgNavItemWithLabel(
+                    svgNormal: 'assets/ic_contact_desktop.svg',
+                    svgSelected: 'assets/ic_contact_desktop_selected.svg',
+                    label: S.of(context).contact,
+                    index: 1,
+                    isActive: controller.currentNavIndex == 1,
+                    hasUnread: unreadCount > 0,
+                  );
+                },
               ),
 
               const Spacer(),
@@ -449,71 +459,66 @@ class _DesktopShellState extends State<DesktopShell> {
   Widget _buildListPanel() {
     return Consumer<DesktopContentController>(
       builder: (context, controller, child) {
-        if (controller.currentNavIndex == 2) {
-          // 收藏模式：列表面板留空（收藏列表在右侧内容面板全展示）
-          return const SizedBox.expand();
-        }
+        // 会话与通讯录两个列表保持挂载，只切换可见性，避免来回切换时
+        // 销毁页面、重复拉取会话/联系人。
+        // 注意：基于全局 conversationUIConfig.itemConfig 做 copyWith，
+        // 否则会覆盖业务方在 HomePage 里设置的 lastMessageContentBuilder
+        // 等字段，导致自定义消息摘要、排序规则等全局配置在桌面端失效。
+        final globalUIConfig =
+            ConversationKitClient.instance.conversationUIConfig;
+        final conversationPanel = ConversationPage(
+          config: globalUIConfig.copyWith(
+            titleBarConfig: const ConversationTitleBarConfig(
+              showTitleBar: false,
+            ),
+            itemConfig: globalUIConfig.itemConfig.copyWith(
+              itemClick: (data, position) {
+                final conversationId = data.getConversationId();
+                controller.selectConversation(conversationId);
+                return true; // 返回 true 拦截默认的 Navigator.push 导航
+              },
+              onDeleteConversation: (conversationId) {
+                // 如果删除的是当前选中会话，关闭聊天页并清空选中状态
+                if (controller.currentConversationId == conversationId) {
+                  controller.clearContent();
+                }
+              },
+            ),
+          ),
+          onUnreadCountChanged: (unreadCount) {
+            _chatUnreadNotifier.value = unreadCount;
+          },
+          // 同步当前选中的会话到左侧列表高亮
+          selectedConversationId: controller.currentConversationId,
+        );
 
-        if (controller.currentNavIndex == 0) {
-          // 会话列表（隐藏 AppBar），拦截点击事件走桌面端内容切换
-          // 注意：基于全局 conversationUIConfig.itemConfig 做 copyWith，
-          // 否则会覆盖业务方在 HomePage 里设置的 lastMessageContentBuilder
-          // 等字段，导致自定义消息摘要、排序规则等全局配置在桌面端失效。
-          final globalUIConfig =
-              ConversationKitClient.instance.conversationUIConfig;
-          return ConversationPage(
-            config: globalUIConfig.copyWith(
-              titleBarConfig: const ConversationTitleBarConfig(
-                showTitleBar: false,
-              ),
-              itemConfig: globalUIConfig.itemConfig.copyWith(
-                itemClick: (data, position) {
-                  final conversationId = data.getConversationId();
-                  controller.selectConversation(conversationId);
-                  return true; // 返回 true 拦截默认的 Navigator.push 导航
-                },
-                onDeleteConversation: (conversationId) {
-                  // 如果删除的是当前选中会话，关闭聊天页并清空选中状态
-                  if (controller.currentConversationId == conversationId) {
-                    controller.clearContent();
-                  }
-                },
-              ),
+        final contactPanel = ContactPage(
+          config: const ContactUIConfig(
+            contactTitleBarConfig: ContactTitleBarConfig(
+              showTitleBar: false,
             ),
-            onUnreadCountChanged: (unreadCount) {
-              setState(() {
-                _chatUnreadCount = unreadCount;
-              });
-            },
-            // 同步当前选中的会话到左侧列表高亮
-            selectedConversationId: controller.currentConversationId,
-          );
-        } else {
-          // 通讯录列表（隐藏 AppBar）—— 桌面端只显示分类菜单
-          return ContactPage(
-            config: const ContactUIConfig(
-              contactTitleBarConfig: ContactTitleBarConfig(
-                showTitleBar: false,
-              ),
-            ),
-            onDesktopCategorySelect: (categoryIndex) {
-              // categoryIndex: 0=验证消息, 1=黑名单, 2=我的好友, 3=我的群聊, 4=我的机器人, 5=我的数字人
-              final categoryMap = {
-                0: ContactCategory.verifyMessage,
-                1: ContactCategory.blackList,
-                2: ContactCategory.myFriends,
-                3: ContactCategory.myTeams,
-                4: ContactCategory.myRobots,
-                5: ContactCategory.myAIUsers,
-              };
-              final category =
-                  categoryMap[categoryIndex] ?? ContactCategory.none;
-              controller.selectContactCategory(category);
-            },
-            desktopSelectedCategoryIndex:
-                _getCategoryIndex(controller.currentContactCategory),
-          );
-        }
+          ),
+          onDesktopCategorySelect: (categoryIndex) {
+            // categoryIndex: 0=验证消息, 1=黑名单, 2=我的好友, 3=我的群聊, 4=我的机器人, 5=我的数字人
+            final categoryMap = {
+              0: ContactCategory.verifyMessage,
+              1: ContactCategory.blackList,
+              2: ContactCategory.myFriends,
+              3: ContactCategory.myTeams,
+              4: ContactCategory.myRobots,
+              5: ContactCategory.myAIUsers,
+            };
+            final category = categoryMap[categoryIndex] ?? ContactCategory.none;
+            controller.selectContactCategory(category);
+          },
+          desktopSelectedCategoryIndex:
+              _getCategoryIndex(controller.currentContactCategory),
+        );
+
+        return IndexedStack(
+          index: controller.currentNavIndex == 0 ? 0 : 1,
+          children: [conversationPanel, contactPanel],
+        );
       },
     );
   }

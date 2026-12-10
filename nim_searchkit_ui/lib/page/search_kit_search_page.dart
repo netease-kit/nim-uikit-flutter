@@ -2,6 +2,8 @@
 // Use of this source code is governed by a MIT license that can be
 // found in the LICENSE file.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:netease_common_ui/ui/avatar.dart';
@@ -30,6 +32,11 @@ class SearchKitGlobalSearchPage extends StatefulWidget {
 }
 
 class _SearchKitGlobalState extends State<SearchKitGlobalSearchPage> {
+  Timer? _searchDebounce;
+  String _currentKeyword = '';
+  Future<List<SearchInfo>>? _searchFuture;
+  int _searchGeneration = 0;
+
   @override
   initState() {
     super.initState();
@@ -37,14 +44,42 @@ class _SearchKitGlobalState extends State<SearchKitGlobalSearchPage> {
 
   @override
   dispose() {
+    _searchDebounce?.cancel();
+    _searchGeneration++;
     super.dispose();
   }
 
   Future<List<SearchInfo>> _search(String text) async {
-    return [
-      ...(await SearchRepo.instance.searchFriend(text)),
-      ...(await SearchRepo.instance.searchTeam(text)),
-    ];
+    final results = await Future.wait([
+      SearchRepo.instance.searchFriend(text),
+      SearchRepo.instance.searchTeam(text),
+    ]);
+    return [...results[0], ...results[1]];
+  }
+
+  Future<List<SearchInfo>> _searchWithDebounce(String keyword) {
+    if (keyword != _currentKeyword) {
+      _currentKeyword = keyword;
+      _searchDebounce?.cancel();
+      final generation = ++_searchGeneration;
+      final completer = Completer<List<SearchInfo>>();
+      _searchFuture = completer.future;
+      _searchDebounce = Timer(const Duration(milliseconds: 300), () async {
+        try {
+          final result = await _search(keyword);
+          if (!completer.isCompleted &&
+              generation == _searchGeneration &&
+              mounted) {
+            completer.complete(result);
+          }
+        } catch (error, stackTrace) {
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        }
+      });
+    }
+    return _searchFuture ?? Future.value(const <SearchInfo>[]);
   }
 
   Widget _buildItem(
@@ -240,10 +275,15 @@ class _SearchKitGlobalState extends State<SearchKitGlobalSearchPage> {
         searchHint: S.of(context).searchSearchHit,
         builder: (context, keyword) {
           if (keyword.isEmpty) {
+            _searchDebounce?.cancel();
+            _searchDebounce = null;
+            _searchGeneration++;
+            _currentKeyword = '';
+            _searchFuture = null;
             return Container();
           } else {
             return FutureBuilder<List<SearchInfo>>(
-              future: _search(keyword),
+              future: _searchWithDebounce(keyword),
               builder: (context, snapShot) {
                 List<SearchInfo> searchList = snapShot.data ?? List.empty();
                 if (searchList.isEmpty) {

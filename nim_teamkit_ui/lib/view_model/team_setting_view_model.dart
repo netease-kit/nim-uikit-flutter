@@ -50,6 +50,7 @@ class TeamSettingViewModel extends ChangeNotifier {
   bool _disposed = false;
   bool isFilterLoading = false;
   bool isFilterError = false;
+  Timer? _filterDebounce;
 
   List<StreamSubscription> _teamSub = List.empty(growable: true);
 
@@ -254,6 +255,22 @@ class TeamSettingViewModel extends ChangeNotifier {
       }
     }
     return result;
+  }
+
+  /// 输入框防抖：300ms 内的连续输入只发起一次全量搜索。
+  void filterByTextDebounced(String? filterStr) {
+    final query = filterStr?.trim() ?? '';
+    _filterDebounce?.cancel();
+    if (query.isEmpty) {
+      filterByText(query);
+      return;
+    }
+    _filterDebounce = Timer(const Duration(milliseconds: 300), () {
+      _filterDebounce = null;
+      if (!_disposed) {
+        filterByText(query);
+      }
+    });
   }
 
   void filterByText(String? filterStr) {
@@ -478,6 +495,8 @@ class TeamSettingViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _filterDebounce?.cancel();
+    _filterDebounce = null;
     super.dispose();
     for (var sub in _teamSub) {
       sub.cancel();

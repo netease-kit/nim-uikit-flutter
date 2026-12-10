@@ -25,6 +25,7 @@ import 'package:nim_chatkit/message/message_helper.dart';
 import 'package:nim_chatkit/message/message_voice_to_text.dart';
 import 'package:nim_chatkit/message/message_reply_info.dart';
 import 'package:nim_chatkit/message/message_revoke_info.dart';
+import 'package:nim_chatkit/message/message_translation.dart';
 import 'package:nim_chatkit/repo/chat_message_repo.dart';
 import 'package:nim_chatkit/repo/config_repo.dart';
 import 'package:nim_chatkit/service_locator.dart';
@@ -40,6 +41,7 @@ import 'package:nim_chatkit_ui/helper/chat_message_user_helper.dart';
 import 'package:nim_chatkit_ui/helper/message_reaction_helper.dart';
 import 'package:nim_chatkit_ui/helper/reply_message_display_helper.dart';
 import 'package:nim_chatkit_ui/l10n/S.dart';
+import 'package:nim_chatkit_ui/model/message_reaction.dart';
 import 'package:nim_chatkit_ui/view/chat_kit_message_list/item/chat_kit_message_audio_item.dart';
 import 'package:nim_chatkit_ui/view/chat_kit_message_list/item/chat_kit_message_file_item.dart';
 import 'package:nim_chatkit_ui/view/chat_kit_message_list/item/chat_kit_message_image_item.dart';
@@ -201,7 +203,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
   int _getProcess(ChatMessage message) {
     if (widget.chatMessage.nimMessage.conversationType ==
         NIMConversationType.p2p) {
-      int receiptTime = context.watch<ChatViewModel>().receiptTime;
+      int receiptTime = _receiptTime;
       if (receiptTime >= message.nimMessage.createTime!) {
         return 1;
       } else {
@@ -466,6 +468,19 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
   }
 
   NIMMessageRefer? _getReplyMessageRefer(ChatMessage message) {
+    final key =
+        '${message.nimMessage.serverExtension}|${message.nimMessage.threadReply?.messageClientId}|${message.nimMessage.threadRoot?.messageClientId}|${widget.hideThreadRootReply}';
+    if (_hasReplyReferCache && _replyReferKey == key) {
+      return _replyReferCache;
+    }
+    final refer = _computeReplyMessageRefer(message);
+    _replyReferKey = key;
+    _replyReferCache = refer;
+    _hasReplyReferCache = true;
+    return refer;
+  }
+
+  NIMMessageRefer? _computeReplyMessageRefer(ChatMessage message) {
     if (message.nimMessage.threadReply != null &&
         shouldDisplayReplyMessage(
           replyMessageClientId: message.nimMessage.threadReply?.messageClientId,
@@ -543,12 +558,8 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
           message: message.nimMessage,
           chatUIConfig: widget.chatUIConfig,
           needPadding: !reactionInBubble,
-          translationState: context
-              .watch<ChatViewModel>()
-              .getMessageTranslationState(message.nimMessage),
-          isTranslating: context.watch<ChatViewModel>().isMessageTranslating(
-                message.nimMessage,
-              ),
+          translationState: _translationState,
+          isTranslating: _isTranslating,
           onRetryTranslate: () {
             context.read<ChatViewModel>().translateMessage(message);
           },
@@ -658,9 +669,8 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
   }
 
   Widget _buildAudioMessage(ChatMessage message) {
-    final viewModel = context.watch<ChatViewModel>();
-    final voiceToTextState = viewModel.getVoiceToTextState(message.nimMessage);
-    final isConverting = viewModel.isVoiceToTextConverting(message.nimMessage);
+    final voiceToTextState = _voiceToTextState;
+    final isConverting = _isVoiceConverting;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment:
@@ -815,6 +825,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                 await ChatMessageRepo.fetchTeamMessageReceiptDetail(
               widget.chatMessage.nimMessage,
             );
+            if (!mounted) return;
             if (receiptDetail != null) {
               widget.chatMessage.ackCount =
                   receiptDetail.readReceipt?.readCount;
@@ -1010,16 +1021,16 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
     ).showMsgCommonBg;
   }
 
-  bool _shouldShowReactionBar(ChatViewModel chatViewModel) {
+  bool _shouldShowReactionBar(
+    bool isMultiSelected,
+    MessageReactionState reactionState,
+  ) {
     if (!IMKitConfigCenter.enableMessageReaction ||
-        chatViewModel.isMultiSelected ||
+        isMultiSelected ||
         !MessageReactionHelper.isSupported(widget.chatMessage)) {
       return false;
     }
-    return chatViewModel
-        .getMessageReactionState(widget.chatMessage.nimMessage)
-        .summaries
-        .isNotEmpty;
+    return reactionState.summaries.isNotEmpty;
   }
 
   Future<String>? _replyFuture;
@@ -1031,6 +1042,14 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
   Locale? _replyLocale;
 
   bool _haveLoadedReply = false;
+
+  /// 以下状态在 build 顶部通过 context.select 订阅，
+  /// 供 FutureBuilder 等后代构建阶段读取，避免在 build 之外调用 context.select。
+  int _receiptTime = 0;
+  MessageTranslationState? _translationState;
+  bool _isTranslating = false;
+  MessageVoiceToTextState? _voiceToTextState;
+  bool _isVoiceConverting = false;
 
   void _loadReply() {
     _messageRefer = _getReplyMessageRefer(widget.chatMessage);
@@ -1045,7 +1064,35 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
     }
   }
 
-  void _loadUserInfo() {
+  String? _replyReferKey;
+  NIMMessageRefer? _replyReferCache;
+  bool _hasReplyReferCache = false;
+
+  String? _userInfoSenderId;
+  String? _userInfoTeamId;
+  Locale? _userInfoLocale;
+
+  String? _currentUserInfoTeamId() {
+    if (!isTeam()) return null;
+    return widget.teamInfo?.teamId ??
+        ChatKitUtils.getConversationTargetId(
+          widget.chatMessage.nimMessage.conversationId!,
+        );
+  }
+
+  void _loadUserInfo({bool force = false}) {
+    final senderId = widget.chatMessage.nimMessage.senderId;
+    final teamId = _currentUserInfoTeamId();
+    final locale = Localizations.maybeLocaleOf(context);
+    if (!force &&
+        _userInfoSenderId == senderId &&
+        _userInfoTeamId == teamId &&
+        _userInfoLocale == locale) {
+      return;
+    }
+    _userInfoSenderId = senderId;
+    _userInfoTeamId = teamId;
+    _userInfoLocale = locale;
     _userInfoFuture = _getUserInfo(widget.chatMessage.nimMessage);
   }
 
@@ -1064,8 +1111,9 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
   @override
   void didUpdateWidget(covariant ChatKitMessageItem oldWidget) {
     if (widget.chatMessage != oldWidget.chatMessage) {
+      _hasReplyReferCache = false;
       _loadReply();
-      _loadUserInfo();
+      _loadUserInfo(force: true);
     }
     super.didUpdateWidget(oldWidget);
   }
@@ -1095,7 +1143,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
               widget.chatMessage.nimMessage.senderId) {
             if (mounted) {
               setState(() {
-                _loadUserInfo();
+                _loadUserInfo(force: true);
               });
             }
           }
@@ -1109,7 +1157,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
           if (event.user.accountId == widget.chatMessage.nimMessage.senderId) {
             if (mounted) {
               setState(() {
-                _loadUserInfo();
+                _loadUserInfo(force: true);
               });
             }
           }
@@ -1122,9 +1170,9 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
     String? data, {
     TextStyle? style,
     String? userName,
+    required bool isMultiSelected,
   }) {
     String info = data ?? "";
-    bool isMultiSelect = context.watch<ChatViewModel>().isMultiSelected;
     final TextPainter textPainter = TextPainter(
       text: TextSpan(text: info, style: style),
       maxLines: 1,
@@ -1132,7 +1180,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
     )..layout(minWidth: 0, maxWidth: double.infinity);
     //超出的宽度,多计算上头像占位
     final exceedWidth =
-        (textPainter.size.width - (getMaxWidth(isMultiSelect) - 50)).toInt();
+        (textPainter.size.width - (getMaxWidth(isMultiSelected) - 50)).toInt();
     if (exceedWidth > 0 && userName?.isNotEmpty == true) {
       //每一个字符的宽度
       final pre = textPainter.width / info.length;
@@ -1153,11 +1201,17 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
     );
   }
 
-  Widget _getPinText(String content, {TextStyle? style, String? userName}) {
+  Widget _getPinText(
+    String content, {
+    TextStyle? style,
+    String? userName,
+    required bool isMultiSelected,
+  }) {
     return _getSingleMiddleEllipsisText(
       content,
       style: style,
       userName: userName,
+      isMultiSelected: isMultiSelected,
     );
   }
 
@@ -1167,16 +1221,18 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
         : S.of(context).chatMessagePinMessage(userName ?? '');
   }
 
-  Widget _getSelectWidget(bool isSelectModel, ChatViewModel chatViewModel) {
+  Widget _getSelectWidget(
+    bool isSelectModel,
+    bool isSelected,
+    ChatViewModel chatViewModel,
+  ) {
     if (isSelectModel) {
       if (_isMultiSelectAble()) {
         return Container(
           width: 18,
           margin: const EdgeInsets.only(right: 8, top: 10),
           child: CheckBoxButton(
-            isChecked: chatViewModel.isSelectedMessage(
-              widget.chatMessage.nimMessage,
-            ),
+            isChecked: isSelected,
             onChanged: (value) {
               if (value) {
                 chatViewModel.addSelectedMessage(widget.chatMessage.nimMessage);
@@ -1233,7 +1289,30 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
   Widget build(BuildContext context) {
     var pinTextStyle = TextStyle(color: '#3EAF96'.toColor(), fontSize: 11);
 
-    var chatViewModel = context.watch<ChatViewModel>();
+    final chatViewModel = context.read<ChatViewModel>();
+    final isMultiSelected =
+        context.select<ChatViewModel, bool>((vm) => vm.isMultiSelected);
+    final isSelected = context.select<ChatViewModel, bool>(
+      (vm) => vm.isSelectedMessage(widget.chatMessage.nimMessage),
+    );
+    final reactionState = context.select<ChatViewModel, MessageReactionState>(
+      (vm) => vm.getMessageReactionState(widget.chatMessage.nimMessage),
+    );
+    final currentAccountId =
+        context.select<ChatViewModel, String?>((vm) => vm.currentAccountId);
+    _receiptTime = context.select<ChatViewModel, int>((vm) => vm.receiptTime);
+    _translationState = context.select<ChatViewModel, MessageTranslationState?>(
+      (vm) => vm.getMessageTranslationState(widget.chatMessage.nimMessage),
+    );
+    _isTranslating = context.select<ChatViewModel, bool>(
+      (vm) => vm.isMessageTranslating(widget.chatMessage.nimMessage),
+    );
+    _voiceToTextState = context.select<ChatViewModel, MessageVoiceToTextState?>(
+      (vm) => vm.getVoiceToTextState(widget.chatMessage.nimMessage),
+    );
+    _isVoiceConverting = context.select<ChatViewModel, bool>(
+      (vm) => vm.isVoiceToTextConverting(widget.chatMessage.nimMessage),
+    );
     return VisibilityDetector(
       key: widget.key!,
       child: Column(
@@ -1262,7 +1341,8 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       _getSelectWidget(
-                        chatViewModel.isMultiSelected,
+                        isMultiSelected,
+                        isSelected,
                         chatViewModel,
                       ),
                       FutureBuilder<UserAvatarInfo>(
@@ -1385,8 +1465,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                                     _getMessageDecoration(),
                                                 constraints: BoxConstraints(
                                                   maxWidth: getMaxWidth(
-                                                    chatViewModel
-                                                        .isMultiSelected,
+                                                    isMultiSelected,
                                                   ),
                                                 ),
                                                 child: Column(
@@ -1399,7 +1478,8 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                                       builder: (context) {
                                                         final showReactionBar =
                                                             _shouldShowReactionBar(
-                                                          chatViewModel,
+                                                          isMultiSelected,
+                                                          reactionState,
                                                         );
                                                         final messageContent =
                                                             widget.chatMessage
@@ -1450,8 +1530,8 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                                                   );
                                                         return GestureDetector(
                                                           child: IgnorePointer(
-                                                            ignoring: chatViewModel
-                                                                .isMultiSelected,
+                                                            ignoring:
+                                                                isMultiSelected,
                                                             child:
                                                                 messageContent,
                                                           ),
@@ -1503,7 +1583,8 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                                       },
                                                     ),
                                                     if (_shouldShowReactionBar(
-                                                      chatViewModel,
+                                                      isMultiSelected,
+                                                      reactionState,
                                                     ))
                                                       Padding(
                                                         padding:
@@ -1520,14 +1601,9 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                                         ),
                                                         child:
                                                             MessageReactionBar(
-                                                          state: chatViewModel
-                                                              .getMessageReactionState(
-                                                            widget.chatMessage
-                                                                .nimMessage,
-                                                          ),
+                                                          state: reactionState,
                                                           currentAccountId:
-                                                              chatViewModel
-                                                                  .currentAccountId,
+                                                              currentAccountId,
                                                           emojiBuilder: widget
                                                               .chatUIConfig
                                                               ?.messageReactionEmojiBuilder,
@@ -1544,8 +1620,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                                 ),
                                               ),
                                             ),
-                                            if (!chatViewModel
-                                                    .isMultiSelected &&
+                                            if (!isMultiSelected &&
                                                 _showStopOrRegenMessage(
                                                   widget.chatMessage.nimMessage,
                                                 ))
@@ -1554,8 +1629,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                                     EdgeInsets.only(left: 7),
                                                 child: InkWell(
                                                   onTap: () {
-                                                    if (chatViewModel
-                                                        .isMultiSelected) {
+                                                    if (isMultiSelected) {
                                                       return;
                                                     }
                                                     if (_showStreamStop(
@@ -1642,8 +1716,7 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                               return Container(
                                                 constraints: BoxConstraints(
                                                   maxWidth: getMaxWidth(
-                                                    chatViewModel
-                                                        .isMultiSelected,
+                                                    isMultiSelected,
                                                   ),
                                                 ),
                                                 child: Row(
@@ -1664,6 +1737,8 @@ class ChatKitMessageItemState extends State<ChatKitMessageItem> {
                                                         ),
                                                         style: pinTextStyle,
                                                         userName: snapshot.data,
+                                                        isMultiSelected:
+                                                            isMultiSelected,
                                                       ),
                                                     ),
                                                   ],

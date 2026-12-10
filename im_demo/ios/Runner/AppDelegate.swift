@@ -7,17 +7,21 @@ import UIKit
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
     override func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         LocalServerManager.instance.startServer()
-        GeneratedPluginRegistrant.register(with: self)
         UNUserNotificationCenter.current().delegate = self
         // 注册远程通知 - 只需要这一步！
         application.registerForRemoteNotifications()
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    }
+
+    /// UIScene 生命周期下，插件的注册由 Flutter 在隐式引擎初始化完成后回调。
+    func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+        GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     }
     
     override func applicationWillEnterForeground(_ application: UIApplication) {

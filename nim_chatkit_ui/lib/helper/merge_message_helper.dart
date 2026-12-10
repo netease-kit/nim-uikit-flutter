@@ -4,7 +4,9 @@
 
 import 'dart:convert';
 
+import 'package:nim_chatkit/manager/ai_user_manager.dart';
 import 'package:nim_chatkit/message/merge_message.dart';
+import 'package:nim_chatkit/message/message_helper.dart';
 import 'package:nim_chatkit/model/custom_type_constant.dart';
 import 'package:nim_chatkit/repo/chat_message_repo.dart';
 import 'package:nim_chatkit/service_locator.dart';
@@ -113,12 +115,23 @@ class MergeMessageHelper {
         var message = messages[i];
         if (i < 3) {
           String userAccId = message.senderId!;
-          String senderNick = (await getIt<ContactProvider>().getContact(
-                userAccId,
-                needFriend: false,
-              ))
-                  ?.getName(needAlias: false) ??
-              userAccId;
+          String senderNick;
+          // 数字人回复消息的 senderId 是 @数字人 的用户，摘要中应展示
+          // 真正的发送方数字人，与聊天页面保持一致。
+          final aiAccountId = MessageHelper.getAiResponseAccountId(message);
+          if (aiAccountId != null) {
+            userAccId = aiAccountId;
+            senderNick =
+                AIUserManager.instance.getAIUserById(aiAccountId)?.name ??
+                    aiAccountId;
+          } else {
+            senderNick = (await getIt<ContactProvider>().getContact(
+                  userAccId,
+                  needFriend: false,
+                ))
+                    ?.getName(needAlias: false) ??
+                userAccId;
+          }
           String content = ChatMessageHelper.getMessageBrief(message);
           abstracts.add(
             MergeMessageAbstract(

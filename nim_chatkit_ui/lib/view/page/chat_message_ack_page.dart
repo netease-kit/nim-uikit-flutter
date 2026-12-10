@@ -123,6 +123,7 @@ class _MessageAckState extends State<ChatMessageAckPage> {
       ChatMessageRepo.fetchTeamMessageReceiptDetail(widget.message).then((
         value,
       ) {
+        if (!mounted) return;
         Alog.d(
           tag: 'ChatKit',
           moduleName: 'Ack Page',

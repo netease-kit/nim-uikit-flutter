@@ -3,13 +3,13 @@
 // found in the LICENSE file.
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:im_demo/src/config.dart';
 import 'package:im_demo/src/home/home_page.dart';
 import 'package:im_demo/src/home/welcome_page.dart';
+import 'package:im_demo/src/permission/startup_notification_permission.dart';
 import 'package:nim_chatkit/im_kit_client.dart';
 import 'package:nim_chatkit/utils/toast_utils.dart';
 import 'package:nim_chatkit_callkit/nim_chatkit_callkit.dart';
@@ -46,6 +46,10 @@ class _SplashState extends State<SplashPage> {
   @override
   void initState() {
     super.initState();
+    // iOS 通知权限需要在登录前申请，放到首帧之后保证系统弹框能正常展示。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      StartupNotificationPermission.requestBeforeLogin();
+    });
     //init IM SDK
     _doInit(IMDemoConfig.AppKey);
   }

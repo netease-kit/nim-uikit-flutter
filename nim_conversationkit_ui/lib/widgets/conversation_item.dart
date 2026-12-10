@@ -2,8 +2,6 @@
 // Use of this source code is governed by a MIT license that can be
 // found in the LICENSE file.
 
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:netease_common_ui/ui/avatar.dart';
@@ -117,29 +115,19 @@ class ConversationItem extends StatelessWidget {
     ConversationInfo conversationInfo,
   ) {
     if (conversationInfo.getLastAttachment() is NIMMessageAttachment) {
-      var attachmentRaw = conversationInfo.getLastMessage()?.attachment?.raw;
-      // attachmentRaw 由业务方自定义，可能为空字符串或非 JSON 字符串
-      // （例如通过 MessageCreator.createCustomMessage(xxx, '') 发送的消息），
-      // 此处必须做安全解析，否则 json.decode 会抛 FormatException。
-      if (attachmentRaw != null && attachmentRaw.isNotEmpty) {
-        try {
-          final decoded = json.decode(attachmentRaw);
-          if (decoded is Map<String, dynamic>) {
-            if (decoded[CustomMessageKey.type] ==
-                CustomMessageType.customMergeMessageType) {
-              return S.of(context).chatHistoryBrief;
-            }
-            if (decoded[CustomMessageKey.type] ==
-                CustomMessageType.customMultiLineMessageType) {
-              var dataMap = decoded[CustomMessageKey.data] as Map?;
-              var title = dataMap?[ChatMessage.keyMultiLineTitle] as String?;
-              if (title != null) {
-                return title;
-              }
-            }
+      final decoded = conversationInfo.getLastCustomMessageMap();
+      if (decoded != null) {
+        if (decoded[CustomMessageKey.type] ==
+            CustomMessageType.customMergeMessageType) {
+          return S.of(context).chatHistoryBrief;
+        }
+        if (decoded[CustomMessageKey.type] ==
+            CustomMessageType.customMultiLineMessageType) {
+          var dataMap = decoded[CustomMessageKey.data] as Map?;
+          var title = dataMap?[ChatMessage.keyMultiLineTitle] as String?;
+          if (title != null) {
+            return title;
           }
-        } catch (e) {
-          // 非标准 JSON 附件，忽略后走外层默认文案逻辑
         }
       }
     }

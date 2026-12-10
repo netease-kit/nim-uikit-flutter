@@ -110,6 +110,7 @@ class _ChatHistoryMessagePageState extends BaseState<ChatHistoryMessagePage> {
         ChatKitUtils.getConversationTargetId(widget.conversationId),
       )
           .then((value) {
+        if (!mounted) return;
         contactInfo = value;
         setState(() {});
       });
@@ -219,7 +220,9 @@ class _ChatHistoryMessagePageState extends BaseState<ChatHistoryMessagePage> {
       direction: NIMSearchDirection.V2NIM_SEARCH_DIRECTION_BACKWARD,
     );
 
-    if ((await IMKitClient.enableCloudMessageSearch) && !checkNetwork()) {
+    final enableCloudSearch = await IMKitClient.enableCloudMessageSearch;
+    if (!mounted) return;
+    if (enableCloudSearch && !checkNetwork()) {
       setState(() {
         _typeIsLoading = false;
       });
@@ -227,6 +230,7 @@ class _ChatHistoryMessagePageState extends BaseState<ChatHistoryMessagePage> {
     }
 
     final result = await ChatMessageRepo.searchMessageEx(params);
+    if (!mounted) return;
     setState(() {
       _typeIsLoading = false;
       if (result.isSuccess && result.data != null) {
@@ -288,6 +292,7 @@ class _ChatHistoryMessagePageState extends BaseState<ChatHistoryMessagePage> {
       addUserInfo: true,
     );
 
+    if (!mounted) return;
     setState(() {
       _typeIsLoading = false;
       if (result.isSuccess && result.data != null) {
@@ -739,13 +744,16 @@ class _ChatHistoryMessagePageState extends BaseState<ChatHistoryMessagePage> {
       keywordList: [keyword],
       pageToken: _pageToken,
     );
-    if ((await IMKitClient.enableCloudMessageSearch) && !checkNetwork()) {
+    final enableCloudSearch = await IMKitClient.enableCloudMessageSearch;
+    if (!mounted) return;
+    if (enableCloudSearch && !checkNetwork()) {
       setState(() {
         _isLoading = false;
       });
       return;
     }
     final result = await ChatMessageRepo.searchMessageEx(params);
+    if (!mounted) return;
     _isLoading = false;
     if (result.isSuccess && result.data != null) {
       if (result.data!.items?.isNotEmpty == true) {
@@ -772,13 +780,16 @@ class _ChatHistoryMessagePageState extends BaseState<ChatHistoryMessagePage> {
       keywordList: [_searchController.text],
       pageToken: _pageToken,
     );
-    if ((await IMKitClient.enableCloudMessageSearch) && !checkNetwork()) {
+    final enableCloudSearch = await IMKitClient.enableCloudMessageSearch;
+    if (!mounted) return;
+    if (enableCloudSearch && !checkNetwork()) {
       setState(() {
         _isLoading = false;
       });
       return;
     }
     final result = await ChatMessageRepo.searchMessageEx(params);
+    if (!mounted) return;
     _isLoading = false;
     if (result.isSuccess && result.data != null) {
       if (result.data!.items?.isNotEmpty == true) {
@@ -1059,11 +1070,13 @@ class _ChatHistoryMessagePageState extends BaseState<ChatHistoryMessagePage> {
               showRole: false,
               showRemoveButton: false,
             ).then((selectedUser) async {
+              if (!mounted) return;
               if (selectedUser is List<String>) {
                 final teamInfo = await TeamRepo.getTeamInfo(
                   teamId,
                   NIMTeamType.typeNormal,
                 );
+                if (!mounted) return;
                 Navigator.push(
                   context,
                   DuoPageRoute(
@@ -1131,6 +1144,7 @@ class _ChatHistoryMessagePageState extends BaseState<ChatHistoryMessagePage> {
               context,
               DuoPageRoute(builder: (context) => DatePickerPage()),
             ).then((select) {
+              if (!mounted) return;
               if (select is int) {
                 goToChatAndKeepHome(
                   context,

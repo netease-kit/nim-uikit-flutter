@@ -873,10 +873,10 @@ packages:
     dependency: transitive
     description:
       name: netease_common_ui
-      sha256: "69f4b0b694d4911c5571ef08d41f3a4cfaa8e998f671bcec24b002c82a77e38b"
+      sha256: "65098daae2824aebb991dbba976ced2e507ab2490295812676c4f1d3d4364516"
       url: "https://pub.dev"
     source: hosted
-    version: "10.9.70"
+    version: "10.9.80"
   netease_corekit:
     dependency: "direct main"
     description:
@@ -897,58 +897,58 @@ packages:
     dependency: transitive
     description:
       name: nim_chatkit
-      sha256: "989b927f4494fd25a17fa6c6866c5f09ad7e26bfa7323e61bbe477f78ec82d74"
+      sha256: e96992be92f7f99191007a610812663779a8336fa8bcba0f6dc84cc1ac0a7b9a
       url: "https://pub.dev"
     source: hosted
-    version: "10.9.70"
+    version: "10.9.80"
   nim_chatkit_ui:
     dependency: "direct main"
     description:
       name: nim_chatkit_ui
-      sha256: f967d53803169e380e05f73bc2fd1caf70516f7d304a061fec2ce2fad91cdf14
+      sha256: c80bc02de4e4897088d661b9c0f282958cd999f93f6ef394e62efe13a50e55e0
       url: "https://pub.dev"
     source: hosted
-    version: "10.9.70"
+    version: "10.9.80"
   nim_core_v2:
     dependency: transitive
     description:
       name: nim_core_v2
-      sha256: "0e415e54e3f711cfb0d88e3675147a5944c10532d3fc7aa24553f9d4b630168f"
+      sha256: f4bf5c4f619ceb30f5d59be7e571b9145fe3cbf77b9ab83e94138b44159175d6
       url: "https://pub.dev"
     source: hosted
-    version: "10.9.93"
+    version: "10.10.0"
   nim_core_v2_macos:
     dependency: transitive
     description:
       name: nim_core_v2_macos
-      sha256: e9a638c551f41d5d4f8f9426ee69b929a4e18deec6823f007e3a51fa7ac12f32
+      sha256: d822599f8129fc84694e4e3eb4b030a9893fef94a7090caa3a488a441fc9c9ba
       url: "https://pub.dev"
     source: hosted
-    version: "10.9.91"
+    version: "10.10.0"
   nim_core_v2_platform_interface:
     dependency: transitive
     description:
       name: nim_core_v2_platform_interface
-      sha256: "6ee09f39cedbb055706770dae7dde53ac7c35ab6ca8338ab000cc1df7afea221"
+      sha256: a4540e3d7102911c59ffe9aed3c6b57ff8a5309fe00ca22f2435b2e2f78cac7a
       url: "https://pub.dev"
     source: hosted
-    version: "10.9.92"
+    version: "10.10.0"
   nim_core_v2_web:
     dependency: transitive
     description:
       name: nim_core_v2_web
-      sha256: "4bc33121cb9d96b8029298429f7bb53c2675d621d8413fdb004015ce36d518d7"
+      sha256: d0ebe07b587d62cad83b377a3bdc0ae59af7fabb4a845edde0ea9194367851af
       url: "https://pub.dev"
     source: hosted
-    version: "10.9.91"
+    version: "10.10.0"
   nim_core_v2_windows:
     dependency: transitive
     description:
       name: nim_core_v2_windows
-      sha256: eaf809b40578db8522c67ac041955230f610db0028dc94908f38f305d1c1110b
+      sha256: "4ee19062248e7c6b2f70517d2c764f6d18243f1dab97419117e156e81ee772f5"
       url: "https://pub.dev"
     source: hosted
-    version: "10.9.91"
+    version: "10.10.0"
   nm:
     dependency: transitive
     description:

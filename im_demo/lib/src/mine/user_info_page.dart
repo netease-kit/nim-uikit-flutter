@@ -52,12 +52,13 @@ class _UserInfoPageState extends State<UserInfoPage> {
     userInfoProvider.updateUserInfo(params).then((value) {
       if (value.isSuccess) {
         loginService.getUserInfo().then((result) {
+          if (!mounted) return;
           if (result != null) {
             userInfo = result;
           }
           _backToPage();
         });
-      } else {
+      } else if (mounted) {
         ChatUIToast.show(S.of(context).requestFail);
       }
     });
@@ -124,30 +125,14 @@ class _UserInfoPageState extends State<UserInfoPage> {
   }
 
   _onEditClick(EditType type) async {
-    if (!await haveConnectivity()) {
+    if (!await haveConnectivity() || !mounted) {
       return;
     }
     if (type == EditType.avatar) {
-      pickAvatarImageForPlatform(context).then((selection) async {
-        if (selection != null) {
-          final uploadPath = await normalizeImageForUpload(
-            selection.path,
-            isCamera: selection.isCamera,
-          );
-          final fileParams = NIMUploadFileParams(filePath: uploadPath);
-          final task = await NimCore.instance.storageService
-              .createUploadFileTask(fileParams);
-          if (task.isSuccess && task.data != null) {
-            final uploadUrl = await NimCore.instance.storageService.uploadFile(
-              task.data!,
-            );
-            if (uploadUrl.isSuccess && uploadUrl.data?.isNotEmpty == true) {
-              final updateParams = NIMUserUpdateParam(avatar: uploadUrl.data);
-              _updateInfo(updateParams);
-            }
-          }
-        }
-      });
+      final avatar = await pickAndUploadAvatarImage(context);
+      if (mounted && avatar != null) {
+        _updateInfo(NIMUserUpdateParam(avatar: avatar));
+      }
       return;
     }
     if (type == EditType.birthday) {

@@ -57,6 +57,8 @@ class ConversationGroupViewModel extends ChangeNotifier {
   final Set<String> _subscribedUnreadGroupIds = {};
   final Set<String> _refreshingCustomGroupUnreadIds = {};
   final Set<String> _pendingCustomGroupUnreadIds = {};
+  final Set<String> _scheduledCustomGroupUnreadIds = {};
+  Timer? _customGroupUnreadRefreshTimer;
   bool _refreshingUnreadIgnoreMutedCount = false;
   bool _pendingUnreadIgnoreMutedCountRefresh = false;
   int _unreadIgnoreMutedCount = 0;
@@ -299,14 +301,17 @@ class ConversationGroupViewModel extends ChangeNotifier {
   ///
   /// [retainedIndexes] 的 value 是会话在刷新前列表中的位置，合并时保持
   /// 相对顺序，避免用户在右侧浏览消息时左侧列表跳动。
-  void _mergeRetainedUnreadConversations(Map<String, int> retainedIndexes) {
+  /// [target] 是本次刷新构建出的新列表，加载完成后才会替换旧缓存。
+  void _mergeRetainedUnreadConversations(
+    Map<String, int> retainedIndexes,
+    List<ConversationInfo> target,
+  ) {
     if (retainedIndexes.isEmpty) {
       return;
     }
     final conversationMap = _latestConversationMap();
-    final conversationIds = _unreadPage.conversations
-        .map((conversation) => conversation.getConversationId())
-        .toSet();
+    final conversationIds =
+        target.map((conversation) => conversation.getConversationId()).toSet();
     final entries = retainedIndexes.entries.toList()
       ..sort((a, b) => a.value.compareTo(b.value));
     for (final entry in entries) {
@@ -318,10 +323,9 @@ class ConversationGroupViewModel extends ChangeNotifier {
       if (conversation == null || conversation.isMute()) {
         continue;
       }
-      final int index = entry.value < _unreadPage.conversations.length
-          ? entry.value
-          : _unreadPage.conversations.length;
-      _unreadPage.conversations.insert(index, conversation);
+      final int index =
+          entry.value < target.length ? entry.value : target.length;
+      target.insert(index, conversation);
       conversationIds.add(conversationId);
     }
   }
@@ -694,9 +698,11 @@ class ConversationGroupViewModel extends ChangeNotifier {
     page.loading = true;
     page.loadingCompleter = loadingCompleter;
     if (refresh) {
+      // 刷新期间不能清空缓存：会话列表在加载过程中短暂为空会让
+      // CustomScrollView 的内容高度归零，滚动位置被钳制回顶部。
+      // 这里只重置分页参数，旧列表继续展示，等新数据全部就绪后再整体替换。
       page.offset = 0;
       page.finished = false;
-      page.conversations.clear();
     }
     _customPages[groupId] = page;
     try {
@@ -706,9 +712,6 @@ class ConversationGroupViewModel extends ChangeNotifier {
         maxGroupConversationCount,
       );
       if (result.isSuccess && result.data != null) {
-        page.offset = result.data!.offset;
-        page.finished = result.data!.finished ||
-            page.conversations.length >= maxGroupConversationCount;
         final conversations = (conversationViewModel.convertConversationInfo(
                   result.data!.conversationList,
                 ) ??
@@ -716,16 +719,21 @@ class ConversationGroupViewModel extends ChangeNotifier {
             .toList();
         final conversationsWithAitState =
             await _applyAitStateToCustomConversations(conversations);
-        final conversationIds = page.conversations
+        // 刷新时基于空列表构建新数据，加载失败则保留旧缓存，避免闪空。
+        final List<ConversationInfo> merged =
+            refresh ? [] : List<ConversationInfo>.of(page.conversations);
+        final conversationIds = merged
             .map((conversation) => conversation.getConversationId())
             .toSet();
         for (final conversation in conversationsWithAitState) {
           if (conversationIds.add(conversation.getConversationId())) {
-            page.conversations.add(conversation);
+            merged.add(conversation);
           }
         }
-        page.finished = page.finished ||
-            page.conversations.length >= maxGroupConversationCount;
+        page.offset = result.data!.offset;
+        page.finished =
+            result.data!.finished || merged.length >= maxGroupConversationCount;
+        page.conversations = merged;
       }
     } finally {
       page.loading = false;
@@ -784,7 +792,6 @@ class ConversationGroupViewModel extends ChangeNotifier {
       }
       page.offset = 0;
       page.finished = false;
-      page.conversations.clear();
     }
     try {
       final result = await ConversationGroupRepo.getUnreadConversationList(
@@ -792,8 +799,6 @@ class ConversationGroupViewModel extends ChangeNotifier {
         conversationViewModel.pageLimit,
       );
       if (result.isSuccess && result.data != null) {
-        page.offset = result.data!.offset;
-        page.finished = result.data!.finished;
         final conversations = (conversationViewModel.convertConversationInfo(
                   result.data!.conversationList,
                 ) ??
@@ -802,15 +807,24 @@ class ConversationGroupViewModel extends ChangeNotifier {
             .toList();
         final conversationsWithAitState =
             await _applyAitStateToCustomConversations(conversations);
-        final conversationIds = page.conversations
+        // 与自定义分组一致，刷新期间保留旧列表，加载成功后再整体替换，
+        // 避免列表短暂为空导致滚动位置被重置到顶部。
+        final List<ConversationInfo> merged =
+            refresh ? [] : List<ConversationInfo>.of(page.conversations);
+        final conversationIds = merged
             .map((conversation) => conversation.getConversationId())
             .toSet();
         for (final conversation in conversationsWithAitState) {
           if (conversationIds.add(conversation.getConversationId())) {
-            page.conversations.add(conversation);
+            merged.add(conversation);
           }
         }
-        _mergeRetainedUnreadConversations(retainedIndexes);
+        if (refresh) {
+          _mergeRetainedUnreadConversations(retainedIndexes, merged);
+        }
+        page.offset = result.data!.offset;
+        page.finished = result.data!.finished;
+        page.conversations = merged;
       }
     } finally {
       page.loading = false;
@@ -915,11 +929,23 @@ class ConversationGroupViewModel extends ChangeNotifier {
     for (final conversation in conversations) {
       changedGroupIds.addAll(conversation.groupIds ?? const <String>[]);
     }
-    for (final groupId in changedGroupIds) {
-      if (_subscribedUnreadGroupIds.contains(groupId)) {
-        _refreshCustomGroupUnreadCount(groupId);
+    _scheduleCustomGroupUnreadRefresh(changedGroupIds);
+  }
+
+  void _scheduleCustomGroupUnreadRefresh(Set<String> groupIds) {
+    _scheduledCustomGroupUnreadIds.addAll(groupIds);
+    _customGroupUnreadRefreshTimer?.cancel();
+    _customGroupUnreadRefreshTimer =
+        Timer(const Duration(milliseconds: 250), () {
+      _customGroupUnreadRefreshTimer = null;
+      final pending = _scheduledCustomGroupUnreadIds.toList();
+      _scheduledCustomGroupUnreadIds.clear();
+      for (final groupId in pending) {
+        if (_subscribedUnreadGroupIds.contains(groupId)) {
+          _refreshCustomGroupUnreadCount(groupId);
+        }
       }
-    }
+    });
   }
 
   Future<void> _syncCustomUnreadSubscriptions() async {
@@ -1169,6 +1195,9 @@ class ConversationGroupViewModel extends ChangeNotifier {
     if (_subscribedUnreadIgnoreMuted) {
       ConversationGroupRepo.unsubscribeUnreadCountIgnoreMuted();
     }
+    _customGroupUnreadRefreshTimer?.cancel();
+    _customGroupUnreadRefreshTimer = null;
+    _scheduledCustomGroupUnreadIds.clear();
     _subscribedUnreadGroupIds.clear();
     _refreshingCustomGroupUnreadIds.clear();
     _pendingCustomGroupUnreadIds.clear();
