@@ -78,7 +78,8 @@ dependencies:
   sqlite3_flutter_libs: ^0.5.0
 
 dependency_overrides:
-  permission_handler: ^11.0.1
+  nim_chatkit_ui:
+    path: ../nim_chatkit_ui
 #    path: ../../common/netease_common_ui
 #  nim_core_v2:
 #    path: ../../nim_core_v2/nim_core_v2
